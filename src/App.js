@@ -2,9 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Briefcase, TrendingUp, Loader2, User, LogOut, Mail, Lock, UserPlus,
-  Award, MapPin, DollarSign, Star, CheckCircle, Calendar, Plus, Edit, MessageSquare,
+  Award, MapPin, DollarSign, Star, CheckCircle, Calendar, Plus, MessageSquare,
   Bell, Filter, X, Eye, Bookmark, BookmarkCheck, Send, Building, Users, FileText,
-  Sun, Moon, ChevronRight, Activity, Clock, MoreVertical
+  Sun, Moon, Activity, Clock
 } from 'lucide-react';
 import { authAPI, jobsAPI, applicationsAPI, messagesAPI } from './api';
 
