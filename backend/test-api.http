@@ -1,0 +1,223 @@
+# Job Portal API Test File
+# Use with VS Code REST Client extension
+# https://marketplace.visualstudio.com/items?itemName=humao.rest-client
+
+@baseUrl = http://localhost:5000/api
+@token = your_jwt_token_here
+
+### Health Check
+GET http://localhost:5000/health
+
+### Register New User (Job Seeker)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "name": "Test Seeker",
+  "email": "testseeker@example.com",
+  "password": "password123",
+  "role": "seeker"
+}
+
+### Register New User (Recruiter)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "name": "Test Recruiter",
+  "email": "testrecruiter@example.com",
+  "password": "password123",
+  "role": "recruiter"
+}
+
+### Login (Seeker)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "seeker@example.com",
+  "password": "password123"
+}
+
+### Login (Recruiter)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "recruiter@example.com",
+  "password": "password123"
+}
+
+### Get User Profile
+GET {{baseUrl}}/auth/profile
+Authorization: Bearer {{token}}
+
+### Update Profile
+PUT {{baseUrl}}/auth/profile
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "skills": ["React", "Node.js", "MongoDB"],
+  "experience": 3,
+  "phone": "+1234567890"
+}
+
+### Get All Jobs
+GET {{baseUrl}}/jobs
+
+### Get Jobs with Filters
+GET {{baseUrl}}/jobs?search=developer&location=Remote&type=Full-time&minSalary=100000
+
+### Get Job by ID
+GET {{baseUrl}}/jobs/REPLACE_WITH_JOB_ID
+
+### Create New Job (Recruiter)
+POST {{baseUrl}}/jobs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "title": "Senior React Developer",
+  "company": "TechCorp",
+  "location": "San Francisco, CA",
+  "isRemote": true,
+  "salary": {
+    "min": 120000,
+    "max": 160000,
+    "currency": "USD",
+    "period": "yearly"
+  },
+  "description": "We are looking for an experienced React developer to join our team.",
+  "requirements": "5+ years experience with React, TypeScript, and modern web technologies.",
+  "skills": ["React", "TypeScript", "Node.js"],
+  "type": "Full-time",
+  "experienceLevel": "Senior"
+}
+
+### Get Job Recommendations
+GET {{baseUrl}}/jobs/recommendations/me
+Authorization: Bearer {{token}}
+
+### Get My Posted Jobs (Recruiter)
+GET {{baseUrl}}/jobs/user/YOUR_USER_ID
+Authorization: Bearer {{token}}
+
+### Apply for Job
+POST {{baseUrl}}/applications
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "jobId": "REPLACE_WITH_JOB_ID",
+  "coverLetter": "I am very interested in this position and believe my skills align perfectly with your requirements."
+}
+
+### Get My Applications
+GET {{baseUrl}}/applications/user/YOUR_USER_ID
+Authorization: Bearer {{token}}
+
+### Get Applications for a Job (Recruiter)
+GET {{baseUrl}}/applications/job/JOB_ID
+Authorization: Bearer {{token}}
+
+### Update Application Status (Recruiter)
+PUT {{baseUrl}}/applications/APPLICATION_ID
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "status": "Interview Scheduled",
+  "recruiterNotes": "Great candidate, scheduling interview for next week",
+  "interview": {
+    "scheduled": true,
+    "date": "2026-01-15",
+    "time": "10:00 AM",
+    "type": "Video"
+  }
+}
+
+### Get Application Statistics
+GET {{baseUrl}}/applications/stats/overview
+Authorization: Bearer {{token}}
+
+### Save a Job
+POST {{baseUrl}}/saved-jobs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "jobId": "REPLACE_WITH_JOB_ID",
+  "notes": "Interesting position, apply by end of month"
+}
+
+### Get Saved Jobs
+GET {{baseUrl}}/saved-jobs
+Authorization: Bearer {{token}}
+
+### Remove Saved Job
+DELETE {{baseUrl}}/saved-jobs/JOB_ID
+Authorization: Bearer {{token}}
+
+### Get Notifications
+GET {{baseUrl}}/notifications
+Authorization: Bearer {{token}}
+
+### Mark Notification as Read
+PUT {{baseUrl}}/notifications/NOTIFICATION_ID/read
+Authorization: Bearer {{token}}
+
+### Mark All Notifications as Read
+PUT {{baseUrl}}/notifications/read-all
+Authorization: Bearer {{token}}
+
+### Get Conversations
+GET {{baseUrl}}/messages/conversations
+Authorization: Bearer {{token}}
+
+### Send Message
+POST {{baseUrl}}/messages
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "receiverId": "RECEIVER_USER_ID",
+  "content": "Hello, I'm interested in the position. Can we schedule an interview?"
+}
+
+### Get Messages with User
+GET {{baseUrl}}/messages/conversation/USER_ID
+Authorization: Bearer {{token}}
+
+### Forgot Password
+POST {{baseUrl}}/auth/forgot-password
+Content-Type: application/json
+
+{
+  "email": "seeker@example.com"
+}
+
+### Reset Password
+POST {{baseUrl}}/auth/reset-password
+Content-Type: application/json
+
+{
+  "token": "RESET_TOKEN_FROM_EMAIL",
+  "newPassword": "newpassword123"
+}
+
+### Upload Resume
+POST {{baseUrl}}/upload/resume
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=----WebKitFormBoundary
+
+------WebKitFormBoundary
+Content-Disposition: form-data; name="resume"; filename="resume.pdf"
+Content-Type: application/pdf
+
+< ./path/to/resume.pdf
+------WebKitFormBoundary--
+
+### Get Job Statistics (Recruiter)
+GET {{baseUrl}}/jobs/stats/overview
+Authorization: Bearer {{token}}

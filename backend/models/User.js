@@ -149,9 +149,13 @@ const userSchema = new mongoose.Schema({
 });
 
 // Update the updatedAt timestamp before saving
-userSchema.pre('save', function(next) {
-  this.updatedAt = Date.now();
-  next();
+userSchema.pre('save', async function(next) {
+  try {
+    this.updatedAt = Date.now();
+    next();
+  } catch (error) {
+    next(error);
+  }
 });
 
 // Index for efficient searching

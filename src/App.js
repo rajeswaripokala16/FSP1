@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import {
+import { 
   Search, Briefcase, TrendingUp, Loader2, User, LogOut, Mail, Lock, UserPlus,
   Award, MapPin, DollarSign, Star, CheckCircle, Calendar, Plus, MessageSquare,
   Bell, Filter, X, Eye, Bookmark, BookmarkCheck, Send, Building, Users, FileText,
   Sun, Moon, Activity, Clock
 } from 'lucide-react';
-import { authAPI, jobsAPI, applicationsAPI, messagesAPI } from './api';
+import { authAPI, jobsAPI, applicationsAPI, messagesAPI, resumesAPI } from './api';
+import ResumeManager from './components/ResumeManager';
 
 function App() {
   const [step, setStep] = useState('auth'); // auth → profile → dashboard
@@ -110,18 +111,7 @@ function App() {
   const [notifications, setNotifications] = useState([]);
   const [messages, setMessages] = useState([]);
 
-  // Enhanced Messaging States
-  const [connectionRequests, setConnectionRequests] = useState([]);
-  const [messageTemplates, setMessageTemplates] = useState([
-    { id: 1, title: 'Interview Request', content: 'Hi! I\'d like to schedule an interview for the [POSITION] role. Are you available this week?' },
-    { id: 2, title: 'Application Follow-up', content: 'Hi! I wanted to follow up on your application for [POSITION]. We\'re currently reviewing candidates.' },
-    { id: 3, title: 'Job Offer', content: 'Congratulations! We\'d like to offer you the [POSITION] role. Please let me know your thoughts.' },
-    { id: 4, title: 'Rejection Notice', content: 'Thank you for your interest in the [POSITION] role. Unfortunately, we\'ve decided to move forward with other candidates.' },
-    { id: 5, title: 'General Inquiry', content: 'Hi! I have a question about the [POSITION] role. When would be a good time to discuss?' }
-  ]);
-  const [conversationSearch, setConversationSearch] = useState('');
-  const [showTemplates, setShowTemplates] = useState(false);
-  const [onlineUsers, setOnlineUsers] = useState(new Set());
+
 
   // Messaging state variables
   const [conversations, setConversations] = useState([]);
@@ -132,7 +122,7 @@ function App() {
   // Recruiter states
   const [postedJobs, setPostedJobs] = useState([]);
   const [jobForm, setJobForm] = useState({
-    title: '', company: '', location: '', salary: '', description: '', requirements: '', skills: [], type: 'Full-time'
+    title: '', company: '', location: '', salary: { min: '', max: '' }, description: '', requirements: '', skills: [], type: 'Full-time'
   });
   const [showJobForm, setShowJobForm] = useState(false);
 
@@ -165,8 +155,14 @@ function App() {
         setStep('profile');
       }
 
-      // Load jobs
-      const jobsRes = await jobsAPI.getAllJobs();
+      // Load jobs with search and filter parameters
+      const jobsRes = await jobsAPI.getAllJobs({
+        search: searchTerm,
+        location: filters.location,
+        type: filters.type,
+        minSalary: filters.salary,
+        skills: filters.skills
+      });
       setJobs(jobsRes.data);
 
       // Load applications
@@ -190,61 +186,64 @@ function App() {
   };
 
 
-  const demoJobs = [
-    { id: 1, title: 'Senior Frontend Developer', company: 'TechCorp', location: 'Remote', salary: 85000, score: 95, skills: ['React', 'TypeScript', 'Tailwind'], description: 'Build amazing user interfaces...', requirements: '3+ years experience...', type: 'Full-time' },
-    { id: 2, title: 'Full Stack Engineer', company: 'InnovateX', location: 'Bangalore', salary: 120000, score: 87, skills: ['React', 'Node.js', 'PostgreSQL'], description: 'Develop full stack applications...', requirements: '5+ years experience...', type: 'Remote' },
-    { id: 3, title: 'AI/ML Specialist', company: 'DataWorks', location: 'Hyderabad', salary: 110000, score: 76, skills: ['Python', 'OpenCV', 'TensorFlow'], description: 'Work on cutting-edge AI projects...', requirements: 'Strong ML background...', type: 'Full-time' },
-    { id: 4, title: 'DevOps Engineer', company: 'CloudScale', location: 'Remote', salary: 95000, score: 68, skills: ['Docker', 'Kubernetes', 'AWS'], description: 'Manage cloud infrastructure...', requirements: 'DevOps experience...', type: 'Contract' },
-    { id: 5, title: 'Product Manager', company: 'StartupXYZ', location: 'Mumbai', salary: 130000, score: 82, skills: ['Product Strategy', 'Analytics', 'Agile'], description: 'Lead product development...', requirements: 'MBA preferred...', type: 'Full-time' },
-    { id: 6, title: 'UX Designer', company: 'DesignHub', location: 'Delhi', salary: 70000, score: 71, skills: ['Figma', 'Adobe XD', 'User Research'], description: 'Create beautiful user experiences...', requirements: 'Portfolio required...', type: 'Part-time' }
-  ];
-
-  // Load jobs on component mount
+  // Load jobs on component mount and when filters change
   useEffect(() => {
     const loadJobs = async () => {
       try {
-        const res = await jobsAPI.getAllJobs();
+        const res = await jobsAPI.getAllJobs({
+          search: searchTerm,
+          location: filters.location,
+          type: filters.type,
+          minSalary: filters.salary,
+          skills: filters.skills
+        });
         setJobs(res.data);
       } catch (err) {
         console.error('Error loading jobs:', err);
       }
     };
     loadJobs();
-  }, []);
+  }, [searchTerm, filters]);
 
   // Auth handlers
   const validatePassword = (password) => {
-    const minLength = 8;
-    const hasUpperCase = /[A-Z]/.test(password);
-    const hasLowerCase = /[a-z]/.test(password);
+    const minLength = 6;
+    const hasLetters = /[a-zA-Z]/.test(password);
     const hasNumber = /\d/.test(password);
-    const hasSpecialChar = /[!@#$%^&*(),.?":{}|<>]/.test(password);
     
     return {
-      isValid: password.length >= minLength && hasUpperCase && hasLowerCase && hasNumber && hasSpecialChar,
+      isValid: password.length >= minLength && hasLetters && hasNumber,
       requirements: {
         length: password.length >= minLength,
-        upper: hasUpperCase,
-        lower: hasLowerCase,
-        number: hasNumber,
-        special: hasSpecialChar
+        letters: hasLetters,
+        number: hasNumber
       }
     };
   };
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    
+    // Validate inputs
+    if (!loginForm.email || !loginForm.password) {
+      alert('Please enter both email and password');
+      return;
+    }
+    
     setLoading(true);
     try {
       const res = await authAPI.login(loginForm);
-      localStorage.setItem('token', res.data.token);
-      setToken(res.data.token);
-      setUser(res.data.user);
-      setUserRole(res.data.user.role);
-      // Step will be determined by loadUserData
+      if (res.data.token) {
+        localStorage.setItem('token', res.data.token);
+        setToken(res.data.token);
+        setUser(res.data.user);
+        setUserRole(res.data.user.role);
+        setLoginForm({ email: '', password: '' });
+      }
     } catch (err) {
       console.error('Login error:', err);
-      alert(err.response?.data?.message || 'Login failed');
+      const errorMsg = err.response?.data?.message || 'Login failed. Please try again.';
+      alert(errorMsg);
     }
     setLoading(false);
   };
@@ -252,27 +251,46 @@ function App() {
   const handleRegister = async (e) => {
     e.preventDefault();
     
+    // Validate all fields
+    if (!registerForm.name || !registerForm.email || !registerForm.password) {
+      alert('Please fill in all fields');
+      return;
+    }
+    
     const validation = validatePassword(registerForm.password);
     if (!validation.isValid) {
-      alert('Password does not meet requirements. It must be at least 8 characters long and include uppercase, lowercase, number, and special character.');
+      alert('Password must be at least 6 characters long and include:\n• Letters (a-z, A-Z)\n• Numbers (0-9)');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await authAPI.register(registerForm);
+      const registerRes = await authAPI.register(registerForm);
       // Automatically login after successful registration
-      const loginRes = await authAPI.login({ 
-        email: registerForm.email, 
-        password: registerForm.password 
-      });
-      localStorage.setItem('token', loginRes.data.token);
-      setToken(loginRes.data.token);
-      setUser(loginRes.data.user);
-      setUserRole(loginRes.data.user.role);
+      try {
+        const loginRes = await authAPI.login({ 
+          email: registerForm.email, 
+          password: registerForm.password 
+        });
+        localStorage.setItem('token', loginRes.data.token);
+        setToken(loginRes.data.token);
+        setUser(loginRes.data.user);
+        setUserRole(loginRes.data.user.role);
+        setRegisterForm({ name: '', email: '', password: '' });
+        
+        // Load user data to set the correct next step (profile or dashboard)
+        setTimeout(async () => {
+          await loadUserData();
+        }, 100);
+      } catch (loginErr) {
+        console.error('Auto-login after registration failed:', loginErr);
+        alert('Registration successful! Please login with your credentials.');
+        setIsLogin(true);
+      }
     } catch (err) {
       console.error('Register error:', err);
-      alert(err.response?.data?.message || 'Registration failed');
+      const errorMsg = err.response?.data?.message || 'Registration failed. Please try again.';
+      alert(errorMsg);
     }
     setLoading(false);
   };
@@ -321,18 +339,33 @@ function App() {
 
   const applyToJob = async (jobId, coverLetter = '') => {
     try {
+      if (!jobId) {
+        alert('Invalid job. Please refresh and try again.');
+        return;
+      }
+      
       const res = await applicationsAPI.applyForJob({ jobId, coverLetter });
       setApplications([...applications, res.data]);
-      setNotifications([...notifications, { id: Date.now(), message: `Applied for ${jobs.find(j => j._id === jobId)?.title}`, type: 'success' }]);
+      
+      const jobTitle = jobs.find(j => j._id === jobId)?.title || 'the job';
+      setNotifications([...notifications, { 
+        id: Date.now(), 
+        message: `Successfully applied for ${jobTitle}!`, 
+        type: 'success' 
+      }]);
+      
+      setShowApplyModal(false);
+      setApplyForm({ coverLetter: '' });
     } catch (err) {
       console.error('Apply error:', err);
-      alert('Failed to apply for job');
+      const errorMsg = err.response?.data?.message || 'Failed to apply for this job. Please try again.';
+      alert(errorMsg);
     }
   };
 
   const updateApplicationStatus = async (appId, newStatus) => {
     try {
-      await applicationsAPI.updateApplication(appId, { status: newStatus });
+      await applicationsAPI.updateApplicationStatus(appId, newStatus, `Status updated to ${newStatus}`);
       setApplications(applications.map(app =>
         app._id === appId ? { ...app, status: newStatus } : app
       ));
@@ -362,17 +395,55 @@ function App() {
 
   const postJob = async (e) => {
     e.preventDefault();
+    
+    // Validate required fields
+    if (!jobForm.title || !jobForm.location || !jobForm.description) {
+      alert('Please fill in all required fields: Title, Location, and Description');
+      return;
+    }
+    
+    if (!jobForm.salary.min || !jobForm.salary.max) {
+      alert('Please enter both minimum and maximum salary');
+      return;
+    }
+    
+    if (parseInt(jobForm.salary.min) > parseInt(jobForm.salary.max)) {
+      alert('Minimum salary cannot be greater than maximum salary');
+      return;
+    }
+    
+    setLoading(true);
     try {
-      const res = await jobsAPI.createJob(jobForm);
+      const res = await jobsAPI.createJob({
+        ...jobForm,
+        salary: {
+          ...jobForm.salary,
+          min: parseInt(jobForm.salary.min),
+          max: parseInt(jobForm.salary.max)
+        }
+      });
       setPostedJobs([...postedJobs, res.data]);
-      setJobs([...jobs, res.data]); // Update global jobs list
-      setJobForm({ title: '', company: '', location: '', salary: '', description: '', requirements: '', skills: [], type: 'Full-time' });
+      setJobs([...jobs, res.data]);
+      
+      setJobForm({ 
+        title: '', company: '', location: '', 
+        salary: { min: '', max: '' }, 
+        description: '', requirements: '', 
+        skills: [], type: 'Full-time' 
+      });
       setShowJobForm(false);
-      setNotifications([...notifications, { id: Date.now(), message: 'Job posted successfully!', type: 'success' }]);
+      
+      setNotifications([...notifications, { 
+        id: Date.now(), 
+        message: 'Job posted successfully!', 
+        type: 'success' 
+      }]);
     } catch (err) {
       console.error('Post job error:', err);
-      alert('Failed to post job');
+      const errorMsg = err.response?.data?.message || 'Failed to post job. Please try again.';
+      alert(errorMsg);
     }
+    setLoading(false);
   };
 
   // Messaging handlers
@@ -419,11 +490,6 @@ function App() {
       }
       setMessageInput('');
       loadConversations(); // Refresh conversations
-
-      // Simulate real-time update for demo
-      setTimeout(() => {
-        simulateRealTimeMessage(receiverId);
-      }, 2000);
     } catch (err) {
       console.error('Error sending message:', err);
       alert('Failed to send message');
@@ -434,120 +500,12 @@ function App() {
     loadConversation(userId);
   };
 
-  // Enhanced messaging functions
-  const searchConversations = (searchTerm) => {
-    if (!searchTerm.trim()) return conversations;
-    return conversations.filter(conv =>
-      conv.otherUser?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      conv.lastMessage?.content?.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  };
-
-  const markConversationAsRead = async (conversationId) => {
-    try {
-      await messagesAPI.markAsRead(conversationId);
-      loadConversations(); // Refresh to update unread counts
-    } catch (err) {
-      console.error('Error marking as read:', err);
-    }
-  };
-
-  // Enhanced Messaging Functions
-  const sendConnectionRequest = async (receiverId) => {
-    try {
-      // In a real app, this would call an API
-      const newRequest = {
-        id: Date.now(),
-        senderId: user._id,
-        receiverId,
-        senderName: user.name,
-        senderRole: user.role,
-        status: 'pending',
-        createdAt: new Date()
-      };
-      setConnectionRequests([...connectionRequests, newRequest]);
-      setNotifications([...notifications, {
-        id: Date.now(),
-        message: 'Connection request sent!',
-        type: 'success'
-      }]);
-    } catch (err) {
-      console.error('Error sending connection request:', err);
-    }
-  };
-
-  const handleConnectionRequest = async (requestId, action) => {
-    try {
-      setConnectionRequests(connectionRequests.map(req =>
-        req.id === requestId ? { ...req, status: action } : req
-      ));
-
-      if (action === 'accepted') {
-        // Start a conversation when connection is accepted
-        const request = connectionRequests.find(req => req.id === requestId);
-        if (request) {
-          startConversation(request.senderId);
-        }
-      }
-
-      setNotifications([...notifications, {
-        id: Date.now(),
-        message: `Connection request ${action}!`,
-        type: 'success'
-      }]);
-    } catch (err) {
-      console.error('Error handling connection request:', err);
-    }
-  };
-
-  const useMessageTemplate = (template) => {
-    const content = template.content.replace('[POSITION]', selectedJob?.title || 'position');
-    setMessageInput(content);
-    setShowTemplates(false);
-  };
-
-  const simulateRealTimeMessage = (senderId) => {
-    if (!selectedConversation || selectedConversation.userId !== senderId) return;
-
-    const responses = [
-      "Thanks for your message! I'll get back to you soon.",
-      "That sounds interesting. Can you tell me more?",
-      "I appreciate your interest. Let me check my schedule.",
-      "Great! Let's discuss the next steps.",
-      "I'm currently reviewing your application. Stay tuned!"
-    ];
-
-    const randomResponse = responses[Math.floor(Math.random() * responses.length)];
-    const newMessage = {
-      _id: Date.now(),
-      senderId: { _id: senderId, name: selectedConversation.otherUser?.name || 'User' },
-      receiverId: user._id,
-      content: randomResponse,
-      createdAt: new Date()
-    };
-
-    setSelectedConversation({
-      ...selectedConversation,
-      messages: [...selectedConversation.messages, newMessage]
-    });
-  };
-
-  const quickReplies = [
-    "When can we schedule an interview?",
-    "I'd like to discuss the job requirements",
-    "Can you provide more details about the role?",
-    "Thank you for considering my application",
-    "I'm very interested in this position"
-  ];
-
-
-
   const filteredJobs = jobs.filter(job => {
     const matchesSearch = job.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          job.company.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          job.skills.some(skill => skill.toLowerCase().includes(searchTerm.toLowerCase()));
     const matchesLocation = !filters.location || job.location.toLowerCase().includes(filters.location.toLowerCase());
-    const matchesSalary = !filters.salary || job.salary >= parseInt(filters.salary);
+    const matchesSalary = !filters.salary || (job.salary?.min && job.salary.min >= parseInt(filters.salary));
     const matchesSkills = !filters.skills || job.skills.some(skill => skill.toLowerCase().includes(filters.skills.toLowerCase()));
     const matchesType = !filters.type || job.type === filters.type;
     return matchesSearch && matchesLocation && matchesSalary && matchesSkills && matchesType;
@@ -818,11 +776,9 @@ function AuthScreen({
                     {registerForm.password && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 px-4">
                         {[
-                          { key: 'length', label: '8+ Characters' },
-                          { key: 'upper', label: 'Uppercase Letter' },
-                          { key: 'lower', label: 'Lowercase Letter' },
-                          { key: 'number', label: 'Number' },
-                          { key: 'special', label: 'Special Character' }
+                          { key: 'length', label: '6+ Characters' },
+                          { key: 'letters', label: 'Letters (a-z, A-Z)' },
+                          { key: 'number', label: 'Number (0-9)' }
                         ].map(({ key, label }) => {
                           const met = validatePassword(registerForm.password).requirements[key];
                           return (
@@ -1851,7 +1807,7 @@ function JobSeekerDashboard({
                     <DollarSign className="w-8 h-8 text-emerald-500" />
                     <div>
                       <p className="text-sm text-gray-500 font-bold uppercase tracking-wider">Salary</p>
-                      <p className="text-xl font-bold dark:text-white">₹{selectedJob.salary.toLocaleString()}+</p>
+                      <p className="text-xl font-bold dark:text-white">₹{(selectedJob.salary?.min || selectedJob.salary || 0).toLocaleString()}+</p>
                     </div>
                   </div>
                 </div>
@@ -1930,7 +1886,7 @@ function RecruiterDashboard({
   activeTab, setActiveTab, postedJobs, setPostedJobs, jobForm, setJobForm,
   showJobForm, setShowJobForm, postJob, user, logout, notifications,
   setNotifications, messages, setMessages, darkMode, setDarkMode,
-  profile, setProfile, handleProfileUpdate,
+  profile, setProfile, handleProfileUpdate, applications, updateApplicationStatus, jobs,
   // Messaging props
   conversations, selectedConversation, setSelectedConversation, showMessageModal, setShowMessageModal, messageInput, setMessageInput, sendMessage, startConversation
 }) {
@@ -2220,14 +2176,25 @@ function RecruiterDashboard({
                         />
                       </div>
                       <div>
-                        <label className="block text-lg font-semibold mb-4">Salary (₹)</label>
-                        <input
-                          type="number"
-                          value={jobForm.salary}
-                          onChange={e => setJobForm({...jobForm, salary: e.target.value})}
-                          className="w-full px-6 py-5 text-lg border-2 border-gray-200 rounded-3xl focus:border-purple-500 focus:ring-4 focus:ring-purple-200/50"
-                          required
-                        />
+                        <label className="block text-lg font-semibold mb-4">Salary Range (₹)</label>
+                        <div className="grid grid-cols-2 gap-4">
+                          <input
+                            type="number"
+                            placeholder="Min"
+                            value={jobForm.salary.min}
+                            onChange={e => setJobForm({...jobForm, salary: {...jobForm.salary, min: e.target.value}})}
+                            className="w-full px-6 py-5 text-lg border-2 border-gray-200 rounded-3xl focus:border-purple-500 focus:ring-4 focus:ring-purple-200/50"
+                            required
+                          />
+                          <input
+                            type="number"
+                            placeholder="Max"
+                            value={jobForm.salary.max}
+                            onChange={e => setJobForm({...jobForm, salary: {...jobForm.salary, max: e.target.value}})}
+                            className="w-full px-6 py-5 text-lg border-2 border-gray-200 rounded-3xl focus:border-purple-500 focus:ring-4 focus:ring-purple-200/50"
+                            required
+                          />
+                        </div>
                       </div>
                     </div>
                     <div>
@@ -2273,25 +2240,54 @@ function RecruiterDashboard({
                     Candidate Applications
                   </h2>
                   <div className="space-y-6">
-                    {Array.from({length: 8}, (_, i) => (
-                      <div key={i} className="bg-gradient-to-r from-white to-blue-50 rounded-3xl p-8 shadow-xl border border-blue-200">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h3 className="text-2xl font-bold text-gray-900">John Doe {i+1}</h3>
-                            <p className="text-gray-600">Applied for Senior Frontend Developer</p>
-                            <p className="text-sm text-gray-500">95% match • 5 years experience</p>
-                          </div>
-                          <div className="flex gap-4">
-                            <button className="px-6 py-3 bg-green-500 text-white rounded-2xl font-semibold hover:bg-green-600">
-                              View Profile
-                            </button>
-                            <button className="px-6 py-3 bg-blue-500 text-white rounded-2xl font-semibold hover:bg-blue-600">
-                              Message
-                            </button>
+                    {applications.length > 0 ? (
+                      applications.map((app) => (
+                        <div key={app._id} className="bg-gradient-to-r from-white to-blue-50 rounded-3xl p-8 shadow-xl border border-blue-200">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <h3 className="text-2xl font-bold text-gray-900">{app.seekerId?.name || app.seekerName}</h3>
+                              <p className="text-gray-600">Applied for {app.jobId?.title}</p>
+                              <div className="flex items-center gap-2 mt-2">
+                                <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                                  app.status === 'Accepted' ? 'bg-green-100 text-green-700' :
+                                  app.status === 'Rejected' ? 'bg-red-100 text-red-700' :
+                                  'bg-blue-100 text-blue-700'
+                                }`}>
+                                  {app.status}
+                                </span>
+                                <span className="text-sm text-gray-500">
+                                  {app.seekerId?.experience ? `${app.seekerId.experience} years exp.` : ''}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex gap-4">
+                              <select 
+                                value={app.status}
+                                onChange={(e) => updateApplicationStatus(app._id, e.target.value)}
+                                className="px-4 py-2 border-2 border-gray-200 rounded-xl focus:border-blue-500 bg-white"
+                              >
+                                <option value="Applied">Applied</option>
+                                <option value="Shortlisted">Shortlisted</option>
+                                <option value="Interview Scheduled">Interview</option>
+                                <option value="Accepted">Accept</option>
+                                <option value="Rejected">Reject</option>
+                              </select>
+                              <button 
+                                onClick={() => startConversation(app.seekerId?._id || app.seekerId)}
+                                className="px-6 py-3 bg-blue-500 text-white rounded-2xl font-semibold hover:bg-blue-600"
+                              >
+                                Message
+                              </button>
+                            </div>
                           </div>
                         </div>
+                      ))
+                    ) : (
+                      <div className="text-center py-20 bg-gray-50 rounded-3xl border-2 border-dashed border-gray-200">
+                        <Users className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+                        <p className="text-xl text-gray-500 font-medium">No applications received yet</p>
                       </div>
-                    ))}
+                    )}
                   </div>
                 </div>
               )}
@@ -2472,7 +2468,7 @@ function JobCard({ job, getMatchColor, toggleSaveJob, savedJobs, applyToJob, app
         {/* Salary */}
         <div className="flex items-center mb-10">
           <DollarSign className="w-7 h-7 text-emerald-600 dark:text-emerald-400 mr-3" />
-          <span className="text-3xl font-black text-emerald-600 dark:text-emerald-400">₹{job.salary.toLocaleString()}+</span>
+          <span className="text-3xl font-black text-emerald-600 dark:text-emerald-400">₹{(job.salary?.min || job.salary || 0).toLocaleString()}+</span>
           <span className="ml-2 text-lg text-gray-600 dark:text-gray-400 font-semibold">/ month</span>
         </div>
 
@@ -2538,7 +2534,7 @@ function ApplyModal({ job, onClose, onSubmit, applyForm, setApplyForm, darkMode 
 
         <div className="space-y-6">
           <div>
-            <label className="block text-lg font-bold text-gray-700 dark:text-gray-200 mb-4 flex items-center">
+            <label className="flex items-center text-lg font-bold text-gray-700 dark:text-gray-200 mb-4">
               <FileText className="w-5 h-5 mr-2 text-blue-500" />
               Cover Letter (Optional)
             </label>
