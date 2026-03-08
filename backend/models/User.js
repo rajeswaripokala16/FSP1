@@ -19,7 +19,7 @@ const userSchema = new mongoose.Schema({
   password: {
     type: String,
     required: [true, 'Password is required'],
-    minlength: [8, 'Password must be at least 8 characters']
+    minlength: [6, 'Password must be at least 6 characters']
   },
   role: {
     type: String,
@@ -149,13 +149,8 @@ const userSchema = new mongoose.Schema({
 });
 
 // Update the updatedAt timestamp before saving
-userSchema.pre('save', async function(next) {
-  try {
-    this.updatedAt = Date.now();
-    next();
-  } catch (error) {
-    next(error);
-  }
+userSchema.pre('save', async function() {
+  this.updatedAt = Date.now();
 });
 
 // Index for efficient searching

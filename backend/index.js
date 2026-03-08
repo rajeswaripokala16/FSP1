@@ -85,6 +85,63 @@ app.get('/health', (req, res) => {
   });
 });
 
+// Initialize test data endpoint
+app.get('/api/init', async (req, res) => {
+  try {
+    const User = require('./models/User');
+    const bcrypt = require('bcryptjs');
+    
+    const userCount = await User.countDocuments();
+    
+    if (userCount === 0) {
+      console.log('📦 Creating test users for development...');
+      
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash('password123', salt);
+      
+      const testUsers = [
+        {
+          name: 'Test Seeker',
+          email: 'seeker@test.com',
+          password: hashedPassword,
+          role: 'seeker',
+          emailVerified: true,
+          skills: ['React', 'Node.js'],
+          experience: 2,
+          education: 'Bachelor',
+          bio: 'Test account for job seeker'
+        },
+        {
+          name: 'Test Recruiter',
+          email: 'recruiter@test.com',
+          password: hashedPassword,
+          role: 'recruiter',
+          emailVerified: true,
+          company: 'Test Company',
+          companyWebsite: 'https://test.com',
+          bio: 'Test account for recruiter'
+        }
+      ];
+      
+      await User.insertMany(testUsers);
+      console.log('✅ Test users created successfully');
+      
+      return res.json({
+        message: 'Test users created successfully',
+        users: [
+          { email: 'seeker@test.com', password: 'password123', role: 'seeker' },
+          { email: 'recruiter@test.com', password: 'password123', role: 'recruiter' }
+        ]
+      });
+    }
+    
+    res.json({ message: 'Users already exist in database' });
+  } catch (err) {
+    console.error('Init error:', err);
+    res.status(500).json({ message: 'Initialization failed: ' + err.message });
+  }
+});
+
 // API Routes
 // Note: authLimiter disabled for development
 app.use('/api/auth', require('./routes/auth'));

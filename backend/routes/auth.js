@@ -23,7 +23,10 @@ const validatePassword = (password) => {
 
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    // Normalize email to lowercase and trim
+    const name = req.body.name?.trim();
+    const email = req.body.email?.toLowerCase().trim();
+    const password = req.body.password;
     
     console.log('📝 Registration attempt');
     console.log('📋 Body received:', { name: !!name, email: !!email, password: !!password });
@@ -46,7 +49,7 @@ router.post('/register', async (req, res) => {
     let user = await User.findOne({ email });
     if (user) {
       console.warn('❌ User already exists:', email);
-      return res.status(400).json({ message: 'User already exists' });
+      return res.status(400).json({ message: 'User already exists with this email' });
     }
     
     // Create password hash
@@ -61,12 +64,30 @@ router.post('/register', async (req, res) => {
       email,
       password: hashedPassword,
       verificationToken,
-      emailVerified: !isEmailConfigured // Auto-verify if email service not configured
+      emailVerified: !isEmailConfigured, // Auto-verify if email service not configured
+      role: req.body.role || 'seeker' // Support recruiter role during registration
     });
     
-    // Save user to database
-    await user.save();
-    console.log('✅ User saved successfully:', email);
+    // Save user to database with comprehensive error handling
+    try {
+      await user.save();
+      console.log('✅ User saved successfully:', email);
+    } catch (saveErr) {
+      console.error('❌ Error saving user:', saveErr.message);
+      
+      // Handle Mongoose validation errors
+      if (saveErr.name === 'ValidationError') {
+        const errors = Object.values(saveErr.errors).map(err => err.message);
+        return res.status(400).json({ message: errors.join(', ') });
+      }
+      
+      // Handle duplicate key error
+      if (saveErr.code === 11000) {
+        return res.status(400).json({ message: 'Email already registered' });
+      }
+      
+      throw saveErr;
+    }
 
     // Send verification email (don't block registration if it fails)
     if (isEmailConfigured) {
@@ -81,34 +102,46 @@ router.post('/register', async (req, res) => {
     }
 
     res.status(201).json({
+      success: true,
       message: 'Registration successful. You can now log in.',
       user: { id: user._id, name: user.name, email: user.email, emailVerified: user.emailVerified }
     });
   } catch (err) {
     console.error('❌ Registration error:', err.message);
     console.error('Stack:', err.stack);
-    res.status(500).json({ message: 'Registration failed: ' + err.message });
+    res.status(500).json({ success: false, message: 'Registration failed: ' + err.message });
   }
 });
 
 // Login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    // Normalize email to lowercase for case-insensitive login
+    const email = req.body.email?.toLowerCase().trim();
+    const password = req.body.password;
+    
+    console.log('🔐 Login attempt:', { email: email?.substring(0, 10) + '...', hasPassword: !!password });
     
     if (!email || !password) {
-      return res.status(400).json({ message: 'Email and password are required' });
+      console.warn('⚠️ Missing email or password');
+      return res.status(400).json({ success: false, message: 'Email and password are required' });
     }
     
-    const user = await User.findOne({ email });
+    // Use case-insensitive regex for email lookup to handle different email cases
+    const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const user = await User.findOne({ email: { $regex: new RegExp('^' + escapedEmail + '$', 'i') } });
     if (!user) {
-      return res.status(401).json({ message: 'Invalid credentials' });
+      console.warn('❌ User not found:', email);
+      return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
     
-    // Check if email is verified
-    if (!user.emailVerified) {
+    console.log('✅ User found:', email, '| emailVerified:', user.emailVerified);
+
+    // Check if email is verified (skip in development mode)
+    if (!user.emailVerified && process.env.NODE_ENV === 'production') {
       console.warn('❌ Email not verified for:', email);
       return res.status(401).json({ 
+        success: false,
         message: 'Please verify your email before logging in. Check your inbox for the verification link.',
         unverified: true,
         email: user.email
@@ -117,24 +150,36 @@ router.post('/login', async (req, res) => {
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      return res.status(401).json({ message: 'Invalid credentials' });
+      console.warn('❌ Password mismatch for:', email);
+      return res.status(401).json({ success: false, message: 'Invalid email or password' });
+    }
+    
+    // Update last login timestamp
+    user.lastLogin = new Date();
+    try {
+      await user.save();
+    } catch (saveErr) {
+      console.warn('⚠️ Could not update lastLogin:', saveErr.message);
+      // Continue anyway, this is not critical
     }
     
     console.log(`✅ Login successful for ${email}`);
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET || 'secret', { expiresIn: '7d' });
     res.json({ 
+      success: true,
       token, 
       user: { 
         id: user._id, 
         name: user.name, 
         email: user.email, 
         role: user.role, 
-        emailVerified: user.emailVerified 
+        emailVerified: user.emailVerified,
+        profileCompleted: user.profileCompleted
       } 
     });
   } catch (err) {
     console.error('Login error:', err);
-    res.status(500).json({ message: 'Login failed: ' + err.message });
+    res.status(500).json({ success: false, message: 'Login failed: ' + err.message });
   }
 });
 
@@ -178,7 +223,7 @@ router.get('/verify-email', async (req, res) => {
 // Forgot Password
 router.post('/forgot-password', async (req, res) => {
   try {
-    const { email } = req.body;
+    const email = req.body.email?.toLowerCase().trim();
     const user = await User.findOne({ email });
     if (!user) {
       return res.status(400).json({ message: 'User with this email does not exist' });
@@ -227,6 +272,47 @@ router.post('/reset-password', async (req, res) => {
 
     res.json({ message: 'Password reset successfully' });
   } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// Normalize email endpoint - helps fix users who registered with wrong case
+router.post('/normalize-email', async (req, res) => {
+  try {
+    const { email } = req.body;
+    
+    if (!email) {
+      return res.status(400).json({ message: 'Email is required' });
+    }
+    
+    const normalizedEmail = email.toLowerCase().trim();
+    
+    // Find user with any case version of email using case-insensitive regex
+    const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const user = await User.findOne({ email: { $regex: new RegExp('^' + escapeRegex(email) + '$', 'i') } });
+    
+    if (!user) {
+      return res.status(404).json({ message: 'User not found with this email' });
+    }
+    
+    // Check if email is already normalized
+    if (user.email === normalizedEmail) {
+      return res.json({ message: 'Email is already normalized', email: user.email });
+    }
+    
+    // Check if normalized email already exists
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser && existingUser._id.toString() !== user._id.toString()) {
+      return res.status(400).json({ message: 'Another account already uses this email' });
+    }
+    
+    // Update email to lowercase
+    user.email = normalizedEmail;
+    await user.save();
+    
+    res.json({ message: 'Email normalized successfully', email: normalizedEmail });
+  } catch (err) {
+    console.error('Normalize email error:', err);
     res.status(500).json({ message: err.message });
   }
 });

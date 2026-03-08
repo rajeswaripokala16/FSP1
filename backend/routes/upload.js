@@ -7,20 +7,23 @@ const User = require('../models/User');
 const router = express.Router();
 
 // Upload resume
-router.post('/resume', auth, uploadLimiter, upload.single('resume'), async (req, res) => {
+router.post('/resume', auth, uploadLimiter, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'No file uploaded' });
     }
     
     const resumeUrl = `/uploads/${req.file.filename}`;
+    const fullUrl = `${req.protocol}://${req.get('host')}${resumeUrl}`;
     
-    // Update user profile with resume URL
-    await User.findByIdAndUpdate(req.user.id, { resumeUrl });
+    // If type is specified and not 'resume', don't update user profile
+    if (req.body.type === 'resume') {
+      await User.findByIdAndUpdate(req.user.id, { resumeUrl: fullUrl });
+    }
     
     res.json({
-      message: 'Resume uploaded successfully',
-      resumeUrl,
+      message: 'File uploaded successfully',
+      url: fullUrl,
       filename: req.file.filename
     });
   } catch (err) {

@@ -88,6 +88,11 @@ const jobSchema = new mongoose.Schema({
   applicationDeadline: {
     type: Date
   },
+  applicationLink: {
+    type: String,
+    trim: true,
+    match: [/^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})([\/\w \.-]*)*\/?$/, 'Please provide a valid URL']
+  },
   numberOfOpenings: {
     type: Number,
     default: 1,
@@ -135,9 +140,8 @@ const jobSchema = new mongoose.Schema({
 });
 
 // Update the updatedAt timestamp before saving
-jobSchema.pre('save', function(next) {
+jobSchema.pre('save', function() {
   this.updatedAt = Date.now();
-  next();
 });
 
 // Indexes for efficient searching and filtering

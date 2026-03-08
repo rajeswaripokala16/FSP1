@@ -4,7 +4,7 @@ import {
   Search, Briefcase, TrendingUp, Loader2, User, LogOut, Mail, Lock, UserPlus,
   Award, MapPin, DollarSign, Star, CheckCircle, Calendar, Plus, MessageSquare,
   Bell, Filter, X, Eye, Bookmark, BookmarkCheck, Send, Building, Users, FileText,
-  Sun, Moon, Activity, Clock
+  Sun, Moon, Activity, Clock, Upload
 } from 'lucide-react';
 import { authAPI, jobsAPI, applicationsAPI, messagesAPI, resumesAPI } from './api';
 import ResumeManager from './components/ResumeManager';
@@ -107,7 +107,7 @@ function App() {
   const [showJobModal, setShowJobModal] = useState(false);
   const [showInterviewTips, setShowInterviewTips] = useState(false);
   const [showApplyModal, setShowApplyModal] = useState(false);
-  const [applyForm, setApplyForm] = useState({ coverLetter: '' });
+  const [applyForm, setApplyForm] = useState({ coverLetter: '', resumeUrl: '' });
   const [notifications, setNotifications] = useState([]);
   const [messages, setMessages] = useState([]);
 
@@ -118,26 +118,127 @@ function App() {
   const [selectedConversation, setSelectedConversation] = useState(null);
   const [showMessageModal, setShowMessageModal] = useState(false);
   const [messageInput, setMessageInput] = useState('');
+  const [conversationSearch, setConversationSearch] = useState('');
+  const [connectionRequests, setConnectionRequests] = useState([]);
+  
+  // Enhanced messaging state
+  const [messageStatus, setMessageStatus] = useState({}); // { messageId: { status, error, retryCount } }
+  const [sendingMessages, setSendingMessages] = useState(new Set()); // Track messages being sent
+  const [currentApplicationId, setCurrentApplicationId] = useState(null); // Current application for messaging
+  const [selectedMessageType, setSelectedMessageType] = useState('general'); // Message type for transformations
 
   // Recruiter states
   const [postedJobs, setPostedJobs] = useState([]);
   const [jobForm, setJobForm] = useState({
-    title: '', company: '', location: '', salary: { min: '', max: '' }, description: '', requirements: '', skills: [], type: 'Full-time'
+    title: '', company: '', location: '', salary: { min: '', max: '' }, description: '', requirements: '', skills: [], type: 'Full-time', applicationLink: ''
   });
   const [showJobForm, setShowJobForm] = useState(false);
 
   // Load data from API if token exists
   useEffect(() => {
-    if (token) {
-      loadUserData();
+    const initializeSession = async () => {
+      // Check if we have a valid token
+      const storedToken = localStorage.getItem('token');
+      const storedUser = localStorage.getItem('user');
+      
+      if (storedToken && storedUser) {
+        try {
+          // Try to verify the token by fetching profile
+          const profileRes = await authAPI.getProfile();
+          
+          // Token is valid, load all user data
+          setToken(storedToken);
+          setUser(profileRes.data);
+          setUserRole(profileRes.data.role);
+          
+          // Restore the full user data
+          setProfile({
+            name: profileRes.data.name || '',
+            email: profileRes.data.email || '',
+            skills: profileRes.data.skills || [],
+            experience: profileRes.data.experience || 0,
+            company: profileRes.data.company || '',
+            phone: profileRes.data.phone || '',
+            resume: profileRes.data.resume || ''
+          });
+          
+          // Determine next step based on profile completion
+          if (profileRes.data.profileCompleted) {
+            setStep('dashboard');
+          } else {
+            setStep('profile');
+          }
+          
+          // Load remaining data
+          await loadData(profileRes.data);
+        } catch (err) {
+          console.warn('Token validation failed, clearing session:', err.message);
+          // Token is invalid, clear it
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+          setToken(null);
+          setStep('auth');
+        }
+      } else {
+        setStep('auth');
+      }
+    };
+    
+    initializeSession();
+  }, []);
+
+  const loadData = async (userData) => {
+    try {
+      // Load jobs
+      const jobsRes = await jobsAPI.getAllJobs({
+        search: searchTerm,
+        location: filters.location,
+        type: filters.type,
+        minSalary: filters.salary,
+        skills: filters.skills
+      });
+      // API returns {jobs: [], pagination: {...}}
+      setJobs(Array.isArray(jobsRes.data.jobs) ? jobsRes.data.jobs : []);
+    } catch (jobsErr) {
+      console.warn('Error loading jobs:', jobsErr);
+      setJobs([]);
     }
-  }, [token]);
+
+    // Load applications
+    if (userData._id) {
+      try {
+        const appsRes = await applicationsAPI.getUserApplications(userData._id);
+        setApplications(Array.isArray(appsRes.data) ? appsRes.data : []);
+      } catch (appsErr) {
+        console.warn('Error loading applications:', appsErr);
+        setApplications([]);
+      }
+
+      // Load posted jobs if recruiter
+      if (userData.role === 'recruiter') {
+        try {
+          const postedRes = await jobsAPI.getUserJobs(userData._id);
+          setPostedJobs(Array.isArray(postedRes.data) ? postedRes.data : []);
+        } catch (postedErr) {
+          console.warn('Error loading posted jobs:', postedErr);
+          setPostedJobs([]);
+        }
+      }
+    }
+
+    // Load conversations
+    loadConversations();
+  };
 
   const loadUserData = async () => {
     try {
       const profileRes = await authAPI.getProfile();
       setUser(profileRes.data);
       setUserRole(profileRes.data.role);
+      
+      // Save to localStorage for persistence
+      localStorage.setItem('user', JSON.stringify(profileRes.data));
+      
       setProfile({
         name: profileRes.data.name || '',
         email: profileRes.data.email || '',
@@ -154,32 +255,13 @@ function App() {
       } else {
         setStep('profile');
       }
-
-      // Load jobs with search and filter parameters
-      const jobsRes = await jobsAPI.getAllJobs({
-        search: searchTerm,
-        location: filters.location,
-        type: filters.type,
-        minSalary: filters.salary,
-        skills: filters.skills
-      });
-      setJobs(jobsRes.data);
-
-      // Load applications
-      const appsRes = await applicationsAPI.getUserApplications(profileRes.data._id);
-      setApplications(appsRes.data);
-
-      // Load posted jobs if recruiter
-      if (profileRes.data.role === 'recruiter') {
-        const postedRes = await jobsAPI.getUserJobs(profileRes.data._id);
-        setPostedJobs(postedRes.data);
-      }
-
-      // Load conversations
-      loadConversations();
+      
+      // Load remaining data
+      await loadData(profileRes.data);
     } catch (err) {
       console.error('Error loading user data:', err);
       localStorage.removeItem('token');
+      localStorage.removeItem('user');
       setToken(null);
       setStep('auth');
     }
@@ -197,9 +279,11 @@ function App() {
           minSalary: filters.salary,
           skills: filters.skills
         });
-        setJobs(res.data);
+        // API returns {jobs: [], pagination: {...}}
+        setJobs(Array.isArray(res.data.jobs) ? res.data.jobs : []);
       } catch (err) {
         console.error('Error loading jobs:', err);
+        setJobs([]);
       }
     };
     loadJobs();
@@ -234,11 +318,19 @@ function App() {
     try {
       const res = await authAPI.login(loginForm);
       if (res.data.token) {
+        // Save token and user data
         localStorage.setItem('token', res.data.token);
+        localStorage.setItem('user', JSON.stringify(res.data.user));
+        
         setToken(res.data.token);
         setUser(res.data.user);
         setUserRole(res.data.user.role);
         setLoginForm({ email: '', password: '' });
+        
+        // Load full user data after successful login
+        setTimeout(() => {
+          loadUserData();
+        }, 100);
       }
     } catch (err) {
       console.error('Login error:', err);
@@ -253,7 +345,7 @@ function App() {
     
     // Validate all fields
     if (!registerForm.name || !registerForm.email || !registerForm.password) {
-      alert('Please fill in all fields');
+      alert('Please fill in all fields (Name, Email, Password)');
       return;
     }
     
@@ -265,32 +357,50 @@ function App() {
 
     setLoading(true);
     try {
+      // Register the user
       const registerRes = await authAPI.register(registerForm);
-      // Automatically login after successful registration
+      console.log('✅ Registration successful:', registerRes.data);
+      
+      // Wait a bit for the database to fully sync
+      await new Promise(resolve => setTimeout(resolve, 500));
+      
+      // Now attempt to auto-login
       try {
+        console.log('🔐 Attempting auto-login after registration...');
         const loginRes = await authAPI.login({ 
           email: registerForm.email, 
           password: registerForm.password 
         });
-        localStorage.setItem('token', loginRes.data.token);
-        setToken(loginRes.data.token);
-        setUser(loginRes.data.user);
-        setUserRole(loginRes.data.user.role);
-        setRegisterForm({ name: '', email: '', password: '' });
         
-        // Load user data to set the correct next step (profile or dashboard)
-        setTimeout(async () => {
-          await loadUserData();
-        }, 100);
+        if (loginRes.data.token) {
+          console.log('✅ Auto-login successful');
+          
+          // Save token and user data
+          localStorage.setItem('token', loginRes.data.token);
+          localStorage.setItem('user', JSON.stringify(loginRes.data.user));
+          
+          setToken(loginRes.data.token);
+          setUser(loginRes.data.user);
+          setUserRole(loginRes.data.user.role);
+          setRegisterForm({ name: '', email: '', password: '' });
+          
+          // Load user data to set the correct next step (profile or dashboard)
+          setTimeout(() => {
+            loadUserData();
+          }, 100);
+          
+          alert('✅ Registration and login successful! Welcome!');
+        }
       } catch (loginErr) {
         console.error('Auto-login after registration failed:', loginErr);
-        alert('Registration successful! Please login with your credentials.');
+        alert('✅ Registration successful! Please login with your credentials.');
         setIsLogin(true);
+        setRegisterForm({ name: '', email: '', password: '' });
       }
     } catch (err) {
       console.error('Register error:', err);
       const errorMsg = err.response?.data?.message || 'Registration failed. Please try again.';
-      alert(errorMsg);
+      alert('❌ ' + errorMsg);
     }
     setLoading(false);
   };
@@ -299,19 +409,40 @@ function App() {
     if (e) e.preventDefault();
     setLoading(true);
     try {
-      const res = await authAPI.updateProfile({ ...profile, role: userRole, profileCompleted: true });
+      const updateData = { 
+        ...profile, 
+        role: userRole, 
+        profileCompleted: true 
+      };
+      
+      const res = await authAPI.updateProfile(updateData);
       setUser(res.data);
-      setNotifications([...notifications, { id: Date.now(), message: 'Profile updated successfully!', type: 'success' }]);
+      
+      // Save updated user to localStorage
+      localStorage.setItem('user', JSON.stringify(res.data));
+      
+      setNotifications([...notifications, { 
+        id: Date.now(), 
+        message: '✅ Profile updated successfully!', 
+        type: 'success' 
+      }]);
+      
+      // Move to dashboard
       setStep('dashboard');
     } catch (err) {
       console.error('Profile update error:', err);
-      alert('Failed to update profile');
+      const errorMsg = err.response?.data?.message || 'Failed to update profile. Please try again.';
+      alert('❌ ' + errorMsg);
     }
     setLoading(false);
   };
 
   const logout = () => {
+    // Clear all stored data
     localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    
+    // Reset all state
     setToken(null);
     setStep('auth');
     setUser(null);
@@ -320,6 +451,30 @@ function App() {
     setApplications([]);
     setPostedJobs([]);
     setSavedJobs([]);
+    setNotifications([...notifications, { 
+      id: Date.now(), 
+      message: 'You have been logged out', 
+      type: 'info' 
+    }]);
+  };
+
+  const handleConnectionRequest = (requestId, action) => {
+    // Update the connection request status
+    setConnectionRequests(
+      connectionRequests.map(req => 
+        req.id === requestId 
+          ? { ...req, status: action } 
+          : req
+      )
+    );
+    
+    // Show notification
+    const actionText = action === 'accepted' ? 'Accepted' : 'Declined';
+    setNotifications([...notifications, {
+      id: Date.now(),
+      message: `Connection request ${actionText.toLowerCase()}`,
+      type: action === 'accepted' ? 'success' : 'info'
+    }]);
   };
 
   // Job handlers
@@ -337,14 +492,14 @@ function App() {
     }
   };
 
-  const applyToJob = async (jobId, coverLetter = '') => {
+  const applyToJob = async (jobId, coverLetter = '', resumeUrl = '') => {
     try {
       if (!jobId) {
         alert('Invalid job. Please refresh and try again.');
         return;
       }
       
-      const res = await applicationsAPI.applyForJob({ jobId, coverLetter });
+      const res = await applicationsAPI.applyForJob({ jobId, coverLetter, resumeUrl });
       setApplications([...applications, res.data]);
       
       const jobTitle = jobs.find(j => j._id === jobId)?.title || 'the job';
@@ -355,7 +510,7 @@ function App() {
       }]);
       
       setShowApplyModal(false);
-      setApplyForm({ coverLetter: '' });
+      setApplyForm({ coverLetter: '', resumeUrl: '' });
     } catch (err) {
       console.error('Apply error:', err);
       const errorMsg = err.response?.data?.message || 'Failed to apply for this job. Please try again.';
@@ -429,7 +584,7 @@ function App() {
         title: '', company: '', location: '', 
         salary: { min: '', max: '' }, 
         description: '', requirements: '', 
-        skills: [], type: 'Full-time' 
+        skills: [], type: 'Full-time', applicationLink: '' 
       });
       setShowJobForm(false);
       
@@ -456,60 +611,266 @@ function App() {
     }
   };
 
-  const loadConversation = async (userId) => {
+  const loadConversation = async (userId, applicationId = null) => {
     try {
-      const res = await messagesAPI.getConversation(userId);
+      const res = await messagesAPI.getConversation(userId, applicationId);
       const otherUser = res.data.length > 0
         ? (res.data[0].senderId._id === userId ? res.data[0].receiverId : res.data[0].senderId)
         : null;
-
+      
+      // Initialize message status for all messages
+      const statusMap = {};
+      res.data.forEach(msg => {
+        statusMap[msg._id] = { 
+          status: msg.status || 'sent', 
+          error: msg.errorMessage || null, 
+          retryCount: msg.retryCount || 0 
+        };
+      });
+      setMessageStatus(prev => ({ ...prev, ...statusMap }));
+      
       setSelectedConversation({
         userId,
         messages: res.data,
-        otherUser
+        otherUser,
+        applicationId
       });
       setShowMessageModal(true);
+      setCurrentApplicationId(applicationId);
     } catch (err) {
       console.error('Error loading conversation:', err);
     }
   };
 
-  const sendMessage = async (receiverId, content, jobId = null, applicationId = null) => {
+  const sendMessage = async (receiverId, content, jobId = null, applicationId = null, messageType = 'general') => {
+    // Add message to sending state
+    const tempId = `temp_${Date.now()}`;
+    const tempMessage = {
+      _id: tempId,
+      senderId: { _id: user._id },
+      receiverId: { _id: receiverId },
+      content,
+      status: 'sending',
+      createdAt: new Date(),
+      applicationId,
+      jobId
+    };
+    
+    // Update local state to show sending
+    setSendingMessages(prev => new Set([...prev, tempId]));
+    setMessageStatus(prev => ({
+      ...prev,
+      [tempId]: { status: 'sending', error: null, retryCount: 0 }
+    }));
+    
+    // Add to UI immediately
+    if (selectedConversation && selectedConversation.userId === receiverId) {
+      setSelectedConversation({
+        ...selectedConversation,
+        messages: [...selectedConversation.messages, tempMessage]
+      });
+    }
+    
     try {
       const res = await messagesAPI.sendMessage({
         receiverId,
         content,
         jobId,
-        applicationId
+        applicationId,
+        messageType
       });
+      
+      // Update message status
+      setSendingMessages(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(tempId);
+        return newSet;
+      });
+      setMessageStatus(prev => ({
+        ...prev,
+        [res.data._id]: { status: 'sent', error: null, retryCount: 0 }
+      }));
+      
+      // Replace temp message with real message
       if (selectedConversation && selectedConversation.userId === receiverId) {
         setSelectedConversation({
           ...selectedConversation,
-          messages: [...selectedConversation.messages, res.data]
+          messages: selectedConversation.messages.map(msg => 
+            msg._id === tempId ? res.data : msg
+          )
         });
       }
       setMessageInput('');
-      loadConversations(); // Refresh conversations
+      loadConversations();
+      
+      // Show success notification
+      setNotifications(prev => [...prev, {
+        id: Date.now(),
+        message: 'Message sent successfully!',
+        type: 'success'
+      }]);
+      
+      // Start polling for status updates
+      pollMessageStatus(res.data._id);
+      
     } catch (err) {
       console.error('Error sending message:', err);
-      alert('Failed to send message');
+      
+      // Update status to failed
+      setSendingMessages(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(tempId);
+        return newSet;
+      });
+      setMessageStatus(prev => ({
+        ...prev,
+        [tempId]: { 
+          status: 'failed', 
+          error: err.response?.data?.message || err.message, 
+          retryCount: 0 
+        }
+      }));
+      
+      // Update message in UI to show failed
+      if (selectedConversation && selectedConversation.userId === receiverId) {
+        setSelectedConversation({
+          ...selectedConversation,
+          messages: selectedConversation.messages.map(msg => 
+            msg._id === tempId ? { ...msg, status: 'failed', error: err.response?.data?.message } : msg
+          )
+        });
+      }
+      
+      // Show error notification
+      setNotifications(prev => [...prev, {
+        id: Date.now(),
+        message: err.response?.data?.message || 'Failed to send message. Will retry automatically.',
+        type: 'error'
+      }]);
+    }
+  };
+  
+  // Poll for message status updates
+  const pollMessageStatus = async (messageId) => {
+    const maxAttempts = 10;
+    let attempts = 0;
+    
+    const checkStatus = async () => {
+      if (attempts >= maxAttempts) return;
+      
+      try {
+        const res = await messagesAPI.getMessageStatus(messageId);
+        const { status, errorMessage, retryCount } = res.data;
+        
+        setMessageStatus(prev => ({
+          ...prev,
+          [messageId]: { status, error: errorMessage, retryCount }
+        }));
+        
+        // Update message in conversation if found
+        if (selectedConversation) {
+          setSelectedConversation({
+            ...selectedConversation,
+            messages: selectedConversation.messages.map(msg => 
+              msg._id === messageId ? { ...msg, status } : msg
+            )
+          });
+        }
+        
+        // Continue polling if not yet delivered/read
+        if (status !== 'delivered' && status !== 'read') {
+          attempts++;
+          setTimeout(checkStatus, 2000);
+        }
+      } catch (err) {
+        console.error('Error polling message status:', err);
+      }
+    };
+    
+    setTimeout(checkStatus, 1500);
+  };
+  
+  // Retry a failed message
+  const retryMessage = async (messageId) => {
+    const currentStatus = messageStatus[messageId];
+    if (!currentStatus || currentStatus.status !== 'failed') return;
+    
+    setMessageStatus(prev => ({
+      ...prev,
+      [messageId]: { ...prev[messageId], status: 'sending' }
+    }));
+    
+    try {
+      const res = await messagesAPI.retryMessage(messageId);
+      setMessageStatus(prev => ({
+        ...prev,
+        [messageId]: { status: 'sent', error: null, retryCount: (currentStatus.retryCount || 0) + 1 }
+      }));
+      
+      setNotifications(prev => [...prev, {
+        id: Date.now(),
+        message: 'Message retry successful!',
+        type: 'success'
+      }]);
+      
+      pollMessageStatus(messageId);
+    } catch (err) {
+      console.error('Error retrying message:', err);
+      setMessageStatus(prev => ({
+        ...prev,
+        [messageId]: { 
+          status: 'failed', 
+          error: err.response?.data?.message || err.message, 
+          retryCount: (currentStatus.retryCount || 0) + 1 
+        }
+      }));
+    }
+  };
+  
+  // Load messages for a specific application
+  const loadApplicationMessages = async (applicationId) => {
+    try {
+      setCurrentApplicationId(applicationId);
+      const res = await messagesAPI.getApplicationMessages(applicationId);
+      
+      if (selectedConversation) {
+        setSelectedConversation({
+          ...selectedConversation,
+          messages: res.data
+        });
+      }
+    } catch (err) {
+      console.error('Error loading application messages:', err);
     }
   };
 
   const startConversation = (userId, jobId = null, applicationId = null) => {
-    loadConversation(userId);
+    loadConversation(userId, applicationId);
   };
 
-  const filteredJobs = jobs.filter(job => {
+  const searchConversations = (searchTerm) => {
+    if (!searchTerm.trim()) {
+      return conversations;
+    }
+    return conversations.filter(conv => {
+      const otherUserName = conv.otherUser?.name || '';
+      const otherUserEmail = conv.otherUser?.email || '';
+      const searchLower = searchTerm.toLowerCase();
+      return otherUserName.toLowerCase().includes(searchLower) || 
+             otherUserEmail.toLowerCase().includes(searchLower);
+    });
+  };
+
+  const filteredJobs = Array.isArray(jobs) ? jobs.filter(job => {
     const matchesSearch = job.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          job.company.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         job.skills.some(skill => skill.toLowerCase().includes(searchTerm.toLowerCase()));
+                         (job.skills && job.skills.some(skill => skill.toLowerCase().includes(searchTerm.toLowerCase())));
     const matchesLocation = !filters.location || job.location.toLowerCase().includes(filters.location.toLowerCase());
     const matchesSalary = !filters.salary || (job.salary?.min && job.salary.min >= parseInt(filters.salary));
-    const matchesSkills = !filters.skills || job.skills.some(skill => skill.toLowerCase().includes(filters.skills.toLowerCase()));
+    const matchesSkills = !filters.skills || (job.skills && job.skills.some(skill => skill.toLowerCase().includes(filters.skills.toLowerCase())));
     const matchesType = !filters.type || job.type === filters.type;
     return matchesSearch && matchesLocation && matchesSalary && matchesSkills && matchesType;
-  });
+  }) : [];
 
   // STEPS
   if (step === 'auth') {
@@ -530,7 +891,7 @@ function App() {
   }
 
   if (step === 'profile') {
-    return <ProfileCreationScreen profile={profile} setProfile={setProfile} userRole={userRole} setUserRole={setUserRole} handleProfileUpdate={handleProfileUpdate} user={user} darkMode={darkMode} setDarkMode={setDarkMode} />;
+    return <ProfileCreationScreen profile={profile} setProfile={setProfile} userRole={userRole} setUserRole={setUserRole} handleProfileUpdate={handleProfileUpdate} user={user} darkMode={darkMode} setDarkMode={setDarkMode} showForgotPassword={showForgotPassword} setShowForgotPassword={setShowForgotPassword} forgotPasswordForm={forgotPasswordForm} setForgotPasswordForm={setForgotPasswordForm} handleForgotPassword={handleForgotPassword} />;
   }
 
   if (userRole === 'recruiter') {
@@ -580,6 +941,8 @@ function App() {
     notifications={notifications} setNotifications={setNotifications}
     messages={messages} setMessages={setMessages}
     darkMode={darkMode} setDarkMode={setDarkMode}
+    connectionRequests={connectionRequests}
+    handleConnectionRequest={handleConnectionRequest}
     // Messaging props
     conversations={conversations}
     selectedConversation={selectedConversation}
@@ -588,6 +951,9 @@ function App() {
     setShowMessageModal={setShowMessageModal}
     messageInput={messageInput}
     setMessageInput={setMessageInput}
+    conversationSearch={conversationSearch}
+    setConversationSearch={setConversationSearch}
+    searchConversations={searchConversations}
     sendMessage={sendMessage}
     startConversation={startConversation}
   />;
@@ -819,7 +1185,7 @@ function AuthScreen({
 }
 
 // PROFILE CREATION (unchanged)
-function ProfileCreationScreen({ profile, setProfile, userRole, setUserRole, handleProfileUpdate, user }) {
+function ProfileCreationScreen({ profile, setProfile, userRole, setUserRole, handleProfileUpdate, user, darkMode, setDarkMode, showForgotPassword, setShowForgotPassword, forgotPasswordForm, setForgotPasswordForm, handleForgotPassword, showResetPassword, setShowResetPassword, resetPasswordForm, setResetPasswordForm, handleResetPassword }) {
   return (
     <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-blue-50 p-8">
       <div className="max-w-4xl mx-auto">
@@ -1118,13 +1484,15 @@ function NotificationDropdown({ notifications, setNotifications, darkMode }) {
 // JOB SEEKER DASHBOARD (enhanced)
 function JobSeekerDashboard({
   activeTab, setActiveTab, jobs, savedJobs, applications, searchTerm, setSearchTerm,
-  filters, setFilters, user, logout, getMatchColor, toggleSaveJob, applyToJob,
+  filters, setFilters, user, logout, getMatchColor, toggleSaveJob, applyToJob, withdrawApplication,
   selectedJob, setSelectedJob, showJobModal, setShowJobModal, showInterviewTips, setShowInterviewTips,
   showApplyModal, setShowApplyModal, applyForm, setApplyForm,
   notifications, setNotifications, messages, setMessages,
   darkMode, setDarkMode, profile, setProfile, handleProfileUpdate,
+  connectionRequests, handleConnectionRequest,
   // Messaging props
-  conversations, selectedConversation, setSelectedConversation, showMessageModal, setShowMessageModal, messageInput, setMessageInput, sendMessage, startConversation
+  conversations, selectedConversation, setSelectedConversation, showMessageModal, setShowMessageModal, messageInput, setMessageInput, 
+  conversationSearch, setConversationSearch, searchConversations, sendMessage, startConversation
 }) {
   return (
     <div className={`min-h-screen ${darkMode ? 'bg-slate-900 text-white' : 'bg-gradient-to-br from-slate-50 to-blue-50'} transition-colors duration-500`}>
@@ -1243,7 +1611,7 @@ function JobSeekerDashboard({
         <div className="flex bg-white/90 dark:bg-slate-800/90 backdrop-blur-xl rounded-3xl shadow-2xl p-2 mb-12 overflow-x-auto no-scrollbar border dark:border-slate-700">
           {[
             { id: 'dashboard', label: 'Dashboard', icon: TrendingUp },
-            { id: 'matches', label: 'Matches', icon: Star },
+            { id: 'jobs', label: 'Browse Jobs', icon: Briefcase },
             { id: 'applications', label: 'Applied', icon: Calendar },
             { id: 'saved', label: 'Saved', icon: Bookmark },
             { id: 'messages', label: 'Inbox', icon: MessageSquare },
@@ -1296,7 +1664,7 @@ function JobSeekerDashboard({
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                       {jobs.slice(0, 4).map(job => (
-                        <JobCard key={job._id} job={job} getMatchColor={getMatchColor} toggleSaveJob={toggleSaveJob} savedJobs={savedJobs} applyToJob={applyToJob} applications={applications} setSelectedJob={setSelectedJob} setShowJobModal={setShowJobModal} setShowApplyModal={setShowApplyModal} darkMode={darkMode} />
+                        <JobCard key={job._id} job={job} getMatchColor={getMatchColor} toggleSaveJob={toggleSaveJob} savedJobs={savedJobs} applyToJob={applyToJob} applications={applications} setSelectedJob={setSelectedJob} setShowJobModal={setShowJobModal} setShowApplyModal={setShowApplyModal} darkMode={darkMode} startConversation={startConversation} />
                       ))}
                     </div>
                     <div className="mt-12 pt-12 border-t border-gray-200 dark:border-slate-700 text-center">
@@ -1323,7 +1691,7 @@ function JobSeekerDashboard({
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
                       {jobs.map(job => (
-                        <JobCard key={job._id} job={job} getMatchColor={getMatchColor} toggleSaveJob={toggleSaveJob} savedJobs={savedJobs} applyToJob={applyToJob} applications={applications} setSelectedJob={setSelectedJob} setShowJobModal={setShowJobModal} setShowApplyModal={setShowApplyModal} darkMode={darkMode} />
+                        <JobCard key={job._id} job={job} getMatchColor={getMatchColor} toggleSaveJob={toggleSaveJob} savedJobs={savedJobs} applyToJob={applyToJob} applications={applications} setSelectedJob={setSelectedJob} setShowJobModal={setShowJobModal} setShowApplyModal={setShowApplyModal} darkMode={darkMode} startConversation={startConversation} />
                       ))}
                     </div>
                   </div>
@@ -1336,7 +1704,7 @@ function JobSeekerDashboard({
                     </h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
                       {jobs.filter(job => savedJobs.includes(job._id)).map(job => (
-                        <JobCard key={job._id} job={job} getMatchColor={getMatchColor} toggleSaveJob={toggleSaveJob} savedJobs={savedJobs} applyToJob={applyToJob} applications={applications} setSelectedJob={setSelectedJob} setShowJobModal={setShowJobModal} setShowApplyModal={setShowApplyModal} darkMode={darkMode} />
+                        <JobCard key={job._id} job={job} getMatchColor={getMatchColor} toggleSaveJob={toggleSaveJob} savedJobs={savedJobs} applyToJob={applyToJob} applications={applications} setSelectedJob={setSelectedJob} setShowJobModal={setShowJobModal} setShowApplyModal={setShowApplyModal} darkMode={darkMode} startConversation={startConversation} />
                       ))}
                     </div>
                   </div>
@@ -1350,6 +1718,7 @@ function JobSeekerDashboard({
                     <div className="space-y-6">
                       {applications.map(app => {
                         const job = jobs.find(j => j._id === app.jobId);
+                        const recruiterId = job?.postedBy?._id || job?.postedBy;
                         return (
                           <div key={app._id} className="bg-gradient-to-r from-white to-gray-50 rounded-3xl p-8 shadow-xl border border-gray-200">
                             <div className="flex items-center justify-between">
@@ -1358,8 +1727,19 @@ function JobSeekerDashboard({
                                 <p className="text-lg text-gray-600">{job?.company}</p>
                                 <p className="text-sm text-gray-500">Applied on {new Date(app.date).toLocaleDateString()}</p>
                               </div>
-                              <div className={`px-6 py-3 rounded-2xl text-white font-semibold ${app.status === 'Applied' ? 'bg-blue-500' : app.status === 'Interview' ? 'bg-yellow-500' : 'bg-green-500'}`}>
-                                {app.status}
+                              <div className="flex items-center space-x-4">
+                                <div className={`px-6 py-3 rounded-2xl text-white font-semibold ${app.status === 'Applied' ? 'bg-blue-500' : app.status === 'Interview' ? 'bg-yellow-500' : 'bg-green-500'}`}>
+                                  {app.status}
+                                </div>
+                                {recruiterId && recruiterId !== user?._id && (
+                                  <button
+                                    onClick={() => startConversation(recruiterId, app.jobId, app._id)}
+                                    className="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-xl font-semibold hover:from-emerald-600 hover:to-teal-700 transition-all flex items-center space-x-2"
+                                  >
+                                    <MessageSquare className="w-4 h-4" />
+                                    <span>Message</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1403,7 +1783,7 @@ function JobSeekerDashboard({
                           {searchConversations(conversationSearch).map(conv => (
                             <div
                               key={conv.conversationId}
-                              onClick={() => startConversation(conv.otherUser._id)}
+                              onClick={() => startConversation(conv.otherUser._id, conv.lastMessage?.jobId, conv.lastMessage?.applicationId)}
                               className={`p-4 rounded-2xl shadow-lg border cursor-pointer hover:shadow-xl transition-all ${
                                 selectedConversation?.userId === conv.otherUser._id
                                   ? 'bg-gradient-to-r from-blue-500 to-purple-600 text-white border-blue-500'
@@ -1418,6 +1798,12 @@ function JobSeekerDashboard({
                                   <p className={`text-sm ${selectedConversation?.userId === conv.otherUser._id ? 'text-blue-100' : 'text-gray-600 dark:text-gray-300'}`}>
                                     {conv.otherUser.role === 'recruiter' ? conv.otherUser.company : 'Job Seeker'}
                                   </p>
+                                  {/* Application Info */}
+                                  {conv.applicationInfo && (
+                                    <p className={`text-xs mt-1 truncate ${selectedConversation?.userId === conv.otherUser._id ? 'text-blue-100' : 'text-green-600 dark:text-green-400'}`}>
+                                      📋 {conv.applicationInfo.jobTitle} - {conv.applicationInfo.status}
+                                    </p>
+                                  )}
                                   <p className={`text-xs mt-1 truncate ${selectedConversation?.userId === conv.otherUser._id ? 'text-blue-100' : 'text-gray-500 dark:text-gray-400'}`}>
                                     {conv.lastMessage?.content?.substring(0, 40)}...
                                   </p>
@@ -1490,34 +1876,88 @@ function JobSeekerDashboard({
                             )}
 
                             <div className="flex-1 p-6 overflow-y-auto space-y-4">
-                              {selectedConversation.messages.map(msg => (
-                                <div key={msg._id} className={`flex ${msg.senderId._id === user._id ? 'justify-end' : 'justify-start'}`}>
-                                  <div className={`max-w-xs lg:max-w-md px-4 py-2 rounded-2xl ${
-                                    msg.senderId._id === user._id
-                                      ? 'bg-gradient-to-r from-blue-500 to-purple-600 text-white'
-                                      : 'bg-gray-200 dark:bg-slate-700 text-gray-900 dark:text-white'
-                                  }`}>
-                                    <p>{msg.content}</p>
-                                    <p className={`text-xs mt-1 ${msg.senderId._id === user._id ? 'text-blue-100' : 'text-gray-500 dark:text-gray-400'}`}>
-                                      {new Date(msg.createdAt).toLocaleTimeString()}
-                                    </p>
+                              {selectedConversation.messages.map(msg => {
+                                const msgStatus = messageStatus[msg._id] || { status: msg.status || 'sent' };
+                                const isSending = sendingMessages.has(msg._id);
+                                
+                                return (
+                                  <div key={msg._id} className={`flex ${msg.senderId._id === user._id ? 'justify-end' : 'justify-start'}`}>
+                                    <div className={`max-w-xs lg:max-w-md px-4 py-2 rounded-2xl ${
+                                      msg.senderId._id === user._id
+                                        ? 'bg-gradient-to-r from-blue-500 to-purple-600 text-white'
+                                        : 'bg-gray-200 dark:bg-slate-700 text-gray-900 dark:text-white'
+                                    }`}>
+                                      <p>{msg.content}</p>
+                                      <div className="flex items-center justify-end mt-1 space-x-1">
+                                        <p className={`text-xs ${msg.senderId._id === user._id ? 'text-blue-100' : 'text-gray-500 dark:text-gray-400'}`}>
+                                          {new Date(msg.createdAt).toLocaleTimeString()}
+                                        </p>
+                                        {/* Message Status Indicator */}
+                                        {msg.senderId._id === user._id && (
+                                          <span className="text-xs">
+                                            {isSending || msgStatus.status === 'sending' ? (
+                                              <span className="text-blue-200">⏳</span>
+                                            ) : msgStatus.status === 'failed' ? (
+                                              <button 
+                                                onClick={() => retryMessage(msg._id)}
+                                                className="text-red-300 hover:text-red-100 ml-1"
+                                                title="Click to retry"
+                                              >
+                                                ⚠️ Retry
+                                              </button>
+                                            ) : msgStatus.status === 'sent' ? (
+                                              <span className="text-blue-200">✓</span>
+                                            ) : msgStatus.status === 'delivered' ? (
+                                              <span className="text-blue-200">✓✓</span>
+                                            ) : msgStatus.status === 'read' ? (
+                                              <span className="text-green-200">✓✓</span>
+                                            ) : null}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {/* Error Message */}
+                                      {msgStatus.status === 'failed' && msgStatus.error && (
+                                        <p className="text-xs text-red-300 mt-1">{msgStatus.error}</p>
+                                      )}
+                                    </div>
                                   </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
 
                             <div className="p-6 border-t border-gray-200 dark:border-slate-700">
+                              {/* Message Type Selector */}
+                              <div className="mb-3 flex items-center space-x-2">
+                                <span className="text-xs text-gray-500 dark:text-gray-400">Message Type:</span>
+                                <select
+                                  value={selectedMessageType}
+                                  onChange={e => setSelectedMessageType(e.target.value)}
+                                  className="text-xs px-2 py-1 border border-gray-300 dark:border-slate-600 dark:bg-slate-700 rounded-lg text-gray-700 dark:text-gray-300"
+                                >
+                                  <option value="general">General</option>
+                                  <option value="application_update">Application Update</option>
+                                  <option value="interview_invite">Interview Invite</option>
+                                  <option value="job_inquiry">Job Inquiry</option>
+                                  <option value="offer_letter">Offer Letter</option>
+                                  <option value="rejection">Rejection</option>
+                                </select>
+                                {currentApplicationId && (
+                                  <span className="text-xs text-green-600 dark:text-green-400">
+                                    📋 Linked to Application
+                                  </span>
+                                )}
+                              </div>
                               <div className="flex space-x-4">
                                 <input
                                   type="text"
                                   value={messageInput}
                                   onChange={e => setMessageInput(e.target.value)}
-                                  onKeyPress={e => e.key === 'Enter' && messageInput.trim() && sendMessage(selectedConversation.userId, messageInput)}
+                                  onKeyPress={e => e.key === 'Enter' && messageInput.trim() && sendMessage(selectedConversation.userId, messageInput, null, currentApplicationId, selectedMessageType)}
                                   placeholder="Type your message..."
                                   className="flex-1 px-4 py-3 border-2 border-gray-200 dark:border-slate-700 dark:bg-slate-900 rounded-2xl focus:border-blue-500 dark:text-white"
                                 />
                                 <button
-                                  onClick={() => sendMessage(selectedConversation.userId, messageInput)}
+                                  onClick={() => sendMessage(selectedConversation.userId, messageInput, null, currentApplicationId, selectedMessageType)}
                                   disabled={!messageInput.trim()}
                                   className="px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-2xl font-semibold hover:from-blue-600 hover:to-purple-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl transition-all"
                                 >
@@ -2016,8 +2456,11 @@ function RecruiterDashboard({
                           <h3 className="text-2xl font-bold text-gray-900 mb-4">{job.title}</h3>
                           <p className="text-gray-600 mb-4">{job.company}</p>
                           <div className="flex items-center justify-between">
-                            <span className="text-lg font-semibold text-purple-600">12 Applications</span>
-                            <button className="px-6 py-3 bg-purple-500 text-white rounded-2xl font-semibold hover:bg-purple-600">
+                            <span className="text-lg font-semibold text-purple-600">{job.applicationCount || 0} Applications</span>
+                            <button 
+                              onClick={() => setActiveTab('candidates')}
+                              className="px-6 py-3 bg-purple-500 text-white rounded-2xl font-semibold hover:bg-purple-600"
+                            >
                               View Candidates
                             </button>
                           </div>
@@ -2118,11 +2561,14 @@ function RecruiterDashboard({
                           <div>
                             <h3 className="text-2xl font-bold text-gray-900">{job.title}</h3>
                             <p className="text-gray-600">{job.company} • {job.location}</p>
-                            <p className="text-sm text-gray-500">Posted on {new Date().toLocaleDateString()}</p>
+                            <p className="text-sm text-gray-500">Posted on {new Date(job.createdAt).toLocaleDateString()}</p>
                           </div>
                           <div className="text-right">
-                            <p className="text-lg font-semibold text-purple-600">8 Applications</p>
-                            <button className="px-6 py-3 bg-purple-500 text-white rounded-2xl font-semibold hover:bg-purple-600 mt-2">
+                            <p className="text-lg font-semibold text-purple-600">{job.applicationCount || 0} Applications</p>
+                            <button 
+                              onClick={() => setActiveTab('candidates')}
+                              className="px-6 py-3 bg-purple-500 text-white rounded-2xl font-semibold hover:bg-purple-600 mt-2"
+                            >
                               Manage
                             </button>
                           </div>
@@ -2227,6 +2673,17 @@ function RecruiterDashboard({
                         required
                       />
                     </div>
+                    <div>
+                      <label className="block text-lg font-semibold mb-4">External Application Link (Optional)</label>
+                      <input
+                        type="url"
+                        value={jobForm.applicationLink}
+                        onChange={e => setJobForm({...jobForm, applicationLink: e.target.value})}
+                        className="w-full px-6 py-5 text-lg border-2 border-gray-200 rounded-3xl focus:border-purple-500 focus:ring-4 focus:ring-purple-200/50"
+                        placeholder="https://your-company.com/careers/job-id"
+                      />
+                      <p className="text-sm text-gray-500 mt-2">Leave empty to use built-in application system</p>
+                    </div>
                     <button type="submit" className="w-full bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-600 hover:to-pink-700 text-white py-6 px-8 rounded-3xl font-black text-xl shadow-2xl hover:shadow-3xl transform hover:-translate-y-1 transition-all duration-300">
                       Post Job
                     </button>
@@ -2273,7 +2730,7 @@ function RecruiterDashboard({
                                 <option value="Rejected">Reject</option>
                               </select>
                               <button 
-                                onClick={() => startConversation(app.seekerId?._id || app.seekerId)}
+                                onClick={() => startConversation(app.seekerId?._id || app.seekerId, app.jobId, app._id)}
                                 className="px-6 py-3 bg-blue-500 text-white rounded-2xl font-semibold hover:bg-blue-600"
                               >
                                 Message
@@ -2433,7 +2890,7 @@ function RecruiterDashboard({
 }
 
 // JOB CARD COMPONENT (enhanced)
-function JobCard({ job, getMatchColor, toggleSaveJob, savedJobs, applyToJob, applications, setSelectedJob, setShowJobModal, setShowApplyModal, darkMode }) {
+function JobCard({ job, getMatchColor, toggleSaveJob, savedJobs, applyToJob, applications, setSelectedJob, setShowJobModal, setShowApplyModal, darkMode, startConversation }) {
   const isApplied = applications.some(app => app.jobId === job._id);
   
   return (
@@ -2499,15 +2956,37 @@ function JobCard({ job, getMatchColor, toggleSaveJob, savedJobs, applyToJob, app
 
         {/* Apply Button */}
         <div className="mt-4 space-y-3">
+          {job.applicationLink ? (
+            <a 
+              href={job.applicationLink} 
+              target="_blank" 
+              rel="noopener noreferrer"
+              className="w-full bg-gradient-to-r from-blue-600 to-purple-700 hover:from-blue-700 hover:to-purple-800 text-white py-6 px-8 rounded-3xl font-black text-xl shadow-2xl hover:shadow-3xl transform hover:-translate-y-1 transition-all duration-300 block text-center"
+            >
+              Apply on Company Website ↗
+            </a>
+          ) : (
+            <button
+              onClick={() => { setSelectedJob(job); setShowApplyModal(true); }}
+              disabled={isApplied}
+              className="w-full bg-gradient-to-r from-blue-600 to-purple-700 hover:from-blue-700 hover:to-purple-800 disabled:from-emerald-500 disabled:to-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white py-6 px-8 rounded-3xl font-black text-xl shadow-2xl hover:shadow-3xl transform hover:-translate-y-1 transition-all duration-300 group-hover:scale-[1.02]"
+            >
+              {isApplied ? 'Applied ✓' : 'Apply Now ✨'}
+            </button>
+          )}
           <button
-            onClick={() => { setSelectedJob(job); setShowApplyModal(true); }}
-            disabled={isApplied}
-            className="w-full bg-gradient-to-r from-blue-600 to-purple-700 hover:from-blue-700 hover:to-purple-800 disabled:from-emerald-500 disabled:to-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white py-6 px-8 rounded-3xl font-black text-xl shadow-2xl hover:shadow-3xl transform hover:-translate-y-1 transition-all duration-300 group-hover:scale-[1.02]"
-          >
-            {isApplied ? 'Applied ✓' : 'Apply Now ✨'}
-          </button>
-          <button
-            onClick={() => startConversation(job.recruiterId)}
+            onClick={() => {
+              const recruiterId = job.postedBy?._id || job.postedBy;
+              if (!recruiterId) {
+                alert('Cannot message: Recruiter information not available');
+                return;
+              }
+              if (recruiterId === user?._id) {
+                alert('Cannot message yourself');
+                return;
+              }
+              startConversation(recruiterId);
+            }}
             className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white py-4 px-8 rounded-3xl font-bold text-lg shadow-xl hover:shadow-2xl transform hover:-translate-y-1 transition-all duration-300 flex items-center justify-center space-x-2"
           >
             <MessageSquare className="w-5 h-5" />
@@ -2520,9 +2999,71 @@ function JobCard({ job, getMatchColor, toggleSaveJob, savedJobs, applyToJob, app
 }
 
 function ApplyModal({ job, onClose, onSubmit, applyForm, setApplyForm, darkMode }) {
+  const [resumeFile, setResumeFile] = useState(null);
+  const [coverLetterFile, setCoverLetterFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+
+  const handleFileUpload = async (file, type) => {
+    if (!file) return null;
+    if (file.type !== 'application/pdf') {
+      alert('Please upload a PDF file');
+      return null;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      alert('File size must be less than 5MB');
+      return null;
+    }
+    
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('type', type);
+      
+      const res = await fetch('http://localhost:5000/api/upload/resume', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`
+        },
+        body: formData
+      });
+      
+      if (res.ok) {
+        const data = await res.json();
+        return data.url;
+      }
+      return null;
+    } catch (err) {
+      console.error('Upload error:', err);
+      alert('Failed to upload file');
+      return null;
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    let finalResumeUrl = applyForm.resumeUrl;
+    let finalCoverLetter = applyForm.coverLetter;
+    
+    // Handle PDF file uploads
+    if (resumeFile) {
+      const url = await handleFileUpload(resumeFile, 'resume');
+      if (url) finalResumeUrl = url;
+    }
+    
+    if (coverLetterFile) {
+      const url = await handleFileUpload(coverLetterFile, 'coverLetter');
+      if (url) finalCoverLetter = applyForm.coverLetter + (applyForm.coverLetter ? '\n\n' : '') + `Cover Letter: ${url}`;
+    }
+    
+    onSubmit(job._id, finalCoverLetter, finalResumeUrl);
+    onClose();
+  };
+
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center p-4 z-[75] animate-in slide-in-from-bottom-8 duration-300">
-      <div className="bg-white dark:bg-slate-800 rounded-[40px] max-w-2xl w-full p-12 shadow-2xl relative border dark:border-slate-700">
+      <div className="bg-white dark:bg-slate-800 rounded-[40px] max-w-2xl w-full p-12 shadow-2xl relative border dark:border-slate-700 max-h-[90vh] overflow-y-auto">
         <button onClick={onClose} className="absolute top-8 right-8 p-3 bg-gray-100 dark:bg-slate-700 rounded-2xl hover:bg-gray-200 dark:hover:bg-slate-600 transition-all">
           <X className="w-6 h-6 text-gray-600 dark:text-gray-300" />
         </button>
@@ -2533,18 +3074,83 @@ function ApplyModal({ job, onClose, onSubmit, applyForm, setApplyForm, darkMode 
         </div>
 
         <div className="space-y-6">
+          {/* Resume Upload - PDF */}
           <div>
             <label className="flex items-center text-lg font-bold text-gray-700 dark:text-gray-200 mb-4">
-              <FileText className="w-5 h-5 mr-2 text-blue-500" />
-              Cover Letter (Optional)
+              <FileText className="w-5 h-5 mr-2 text-green-500" />
+              Resume (PDF)
             </label>
+            <div className="border-2 border-dashed border-gray-300 dark:border-slate-600 rounded-3xl p-6 text-center hover:border-blue-500 transition-colors">
+              <input 
+                type="file"
+                accept=".pdf"
+                onChange={e => setResumeFile(e.target.files[0])}
+                className="hidden"
+                id="resume-upload"
+              />
+              <label htmlFor="resume-upload" className="cursor-pointer">
+                {resumeFile ? (
+                  <div className="flex items-center justify-center space-x-2">
+                    <FileText className="w-8 h-8 text-red-500" />
+                    <span className="text-gray-900 dark:text-white font-semibold">{resumeFile.name}</span>
+                  </div>
+                ) : (
+                  <div>
+                    <Upload className="w-12 h-12 mx-auto text-gray-400 mb-2" />
+                    <p className="text-gray-500 dark:text-gray-400">Click to upload PDF resume</p>
+                    <p className="text-sm text-gray-400 mt-1">Max 5MB</p>
+                  </div>
+                )}
+              </label>
+            </div>
+            <p className="text-sm text-gray-500 mt-2">Or paste a URL:</p>
+            <input 
+              type="url"
+              value={applyForm.resumeUrl || ''}
+              onChange={e => setApplyForm({...applyForm, resumeUrl: e.target.value})}
+              className="w-full mt-2 px-6 py-4 text-lg border-2 border-gray-100 dark:border-slate-700 dark:bg-slate-900 rounded-3xl focus:border-blue-500 transition-all dark:text-white"
+              placeholder="https://your-resume-link.com"
+            />
+          </div>
+
+          {/* Cover Letter Upload - PDF */}
+          <div>
+            <label className="flex items-center text-lg font-bold text-gray-700 dark:text-gray-200 mb-4">
+              <Mail className="w-5 h-5 mr-2 text-blue-500" />
+              Cover Letter (PDF - Optional)
+            </label>
+            <div className="border-2 border-dashed border-gray-300 dark:border-slate-600 rounded-3xl p-6 text-center hover:border-blue-500 transition-colors">
+              <input 
+                type="file"
+                accept=".pdf"
+                onChange={e => setCoverLetterFile(e.target.files[0])}
+                className="hidden"
+                id="coverletter-upload"
+              />
+              <label htmlFor="coverletter-upload" className="cursor-pointer">
+                {coverLetterFile ? (
+                  <div className="flex items-center justify-center space-x-2">
+                    <FileText className="w-8 h-8 text-red-500" />
+                    <span className="text-gray-900 dark:text-white font-semibold">{coverLetterFile.name}</span>
+                  </div>
+                ) : (
+                  <div>
+                    <Upload className="w-12 h-12 mx-auto text-gray-400 mb-2" />
+                    <p className="text-gray-500 dark:text-gray-400">Click to upload PDF cover letter</p>
+                    <p className="text-sm text-gray-400 mt-1">Max 5MB</p>
+                  </div>
+                )}
+              </label>
+            </div>
+            <p className="text-sm text-gray-500 mt-2">Or write here:</p>
             <textarea 
               value={applyForm.coverLetter}
               onChange={e => setApplyForm({...applyForm, coverLetter: e.target.value})}
-              className="w-full h-48 px-6 py-5 text-lg border-2 border-gray-100 dark:border-slate-700 dark:bg-slate-900 rounded-3xl focus:border-blue-500 transition-all resize-none dark:text-white"
+              className="w-full mt-2 h-32 px-6 py-4 text-lg border-2 border-gray-100 dark:border-slate-700 dark:bg-slate-900 rounded-3xl focus:border-blue-500 transition-all resize-none dark:text-white"
               placeholder="Tell the recruiter why you are a great fit..."
             ></textarea>
           </div>
+
           <div className="p-6 bg-blue-50 dark:bg-blue-900/20 rounded-3xl border border-blue-100 dark:border-blue-800">
             <p className="text-sm text-blue-600 dark:text-blue-400 font-semibold leading-relaxed">
               💡 Pro Tip: Customizing your cover letter for the specific requirements of this role can increase your chance of an interview by 40%.
@@ -2560,10 +3166,11 @@ function ApplyModal({ job, onClose, onSubmit, applyForm, setApplyForm, darkMode 
             Cancel
           </button>
           <button
-            onClick={() => { onSubmit(job._id, applyForm.coverLetter); onClose(); }}
-            className="bg-gradient-to-r from-blue-600 to-purple-700 text-white py-5 px-8 rounded-3xl font-black text-xl shadow-2xl hover:shadow-3xl transition-all"
+            onClick={handleSubmit}
+            disabled={uploading}
+            className="bg-gradient-to-r from-blue-600 to-purple-700 text-white py-5 px-8 rounded-3xl font-black text-xl shadow-2xl hover:shadow-3xl transition-all disabled:opacity-50"
           >
-            Submit Application
+            {uploading ? 'Uploading...' : 'Submit Application'}
           </button>
         </div>
       </div>

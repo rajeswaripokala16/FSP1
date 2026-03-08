@@ -67,10 +67,20 @@ export const applicationsAPI = {
 // Messages API
 export const messagesAPI = {
   getConversations: () => api.get('/messages/conversations'),
-  getConversation: (userId) => api.get(`/messages/conversation/${userId}`),
+  getConversation: (userId, applicationId = null) => {
+    const params = applicationId ? `?applicationId=${applicationId}` : '';
+    return api.get(`/messages/conversation/${userId}${params}`);
+  },
+  getApplicationMessages: (applicationId) => api.get(`/messages/application/${applicationId}`),
   sendMessage: (data) => api.post('/messages', data),
-  markAsRead: (conversationId) => api.put(`/messages/read/${conversationId}`),
+  retryMessage: (messageId) => api.post(`/messages/retry/${messageId}`),
+  retryAllFailed: () => api.post('/messages/retry-all'),
+  markAsRead: (conversationId, applicationId = null) => {
+    const params = applicationId ? `?applicationId=${applicationId}` : '';
+    return api.put(`/messages/read/${conversationId}${params}`);
+  },
   deleteMessage: (id) => api.delete(`/messages/${id}`),
+  getMessageStatus: (messageId) => api.get(`/messages/status/${messageId}`),
 };
 
 // Users API
