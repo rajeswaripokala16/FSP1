@@ -15,11 +15,13 @@ const ResumeManager = ({ user, darkMode }) => {
   const [showBuilder, setShowBuilder] = useState(false);
   const [selectedResume, setSelectedResume] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [resumeToDelete, setResumeToDelete] = useState(null);
   const fileInputRef = useRef(null);
 
   // Resume builder state
   const [builderData, setBuilderData] = useState({
-    template: 'modern',
+    template: 'No ,itmodern',
     sections: [
       {
         type: 'personal',
@@ -117,16 +119,29 @@ const ResumeManager = ({ user, darkMode }) => {
   };
 
   const handleDeleteResume = async (resumeId) => {
-    if (!confirm('Are you sure you want to delete this resume?')) return;
+    setResumeToDelete(resumeId);
+    setShowDeleteConfirm(true);
+  };
 
+  const confirmDeleteResume = async () => {
+    if (!resumeToDelete) return;
+    
     try {
-      await resumesAPI.deleteResume(resumeId);
-      setResumes(prev => prev.filter(r => r._id !== resumeId));
+      await resumesAPI.deleteResume(resumeToDelete);
+      setResumes(prev => prev.filter(r => r._id !== resumeToDelete));
       alert('Resume deleted successfully!');
     } catch (error) {
       console.error('Delete error:', error);
       alert('Failed to delete resume');
+    } finally {
+      setShowDeleteConfirm(false);
+      setResumeToDelete(null);
     }
+  };
+
+  const cancelDeleteResume = () => {
+    setShowDeleteConfirm(false);
+    setResumeToDelete(null);
   };
 
   const handleSetPrimary = async (resumeId) => {
@@ -251,6 +266,57 @@ const ResumeManager = ({ user, darkMode }) => {
 
   return (
     <div className="space-y-6">
+      {/* Delete Confirmation Modal */}
+      <AnimatePresence>
+        {showDeleteConfirm && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+            onClick={cancelDeleteResume}
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className={`p-6 rounded-2xl shadow-2xl max-w-md w-full mx-4 ${darkMode ? 'bg-slate-800' : 'bg-white'}`}
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="text-center">
+                <div className={`w-16 h-16 rounded-full mx-auto mb-4 flex items-center justify-center ${darkMode ? 'bg-red-900/30' : 'bg-red-100'}`}>
+                  <Trash2 className="w-8 h-8 text-red-500" />
+                </div>
+                <h3 className={`text-xl font-bold mb-2 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
+                  Delete Resume
+                </h3>
+                <p className={`mb-6 ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
+                  Are you sure you want to delete this resume? This action cannot be undone.
+                </p>
+                <div className="flex space-x-3 justify-center">
+                  <button
+                    onClick={cancelDeleteResume}
+                    className={`px-6 py-2 rounded-xl font-semibold transition-all ${
+                      darkMode 
+                        ? 'bg-slate-700 text-gray-300 hover:bg-slate-600' 
+                        : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                    }`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={confirmDeleteResume}
+                    className="px-6 py-2 rounded-xl font-semibold bg-red-500 text-white hover:bg-red-600 transition-all"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>

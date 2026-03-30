@@ -90,9 +90,16 @@ router.get('/conversations', auth, async (req, res) => {
     // Populate user details
     const conversationsWithUsers = await Promise.all(
       messages.map(async (conv) => {
-        const otherUserId = conv.lastMessage.senderId.toString() === req.user.id
+        if (!conv.lastMessage) {
+          return null;
+        }
+        const otherUserId = conv.lastMessage.senderId?.toString() === req.user.id
           ? conv.lastMessage.receiverId
           : conv.lastMessage.senderId;
+        
+        if (!otherUserId) {
+          return null;
+        }
         
         const otherUser = await User.findById(otherUserId).select('name email company role');
         
@@ -121,7 +128,7 @@ router.get('/conversations', auth, async (req, res) => {
       })
     );
     
-    res.json(conversationsWithUsers);
+    res.json(conversationsWithUsers.filter(c => c !== null));
   } catch (err) {
     console.error('Error loading conversations:', err);
     res.status(500).json({ message: err.message });

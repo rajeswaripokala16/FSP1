@@ -56,7 +56,7 @@ function App() {
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
   const [registerForm, setRegisterForm] = useState({ name: '', email: '', password: '' });
   const [forgotPasswordForm, setForgotPasswordForm] = useState({ email: '' });
-  const [resetPasswordForm, setResetPasswordForm] = useState({ token: '', newPassword: '' });
+  const [resetPasswordForm, setResetPasswordForm] = useState({ token: '', newPassword: '', confirmPassword: '' });
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [showResetPassword, setShowResetPassword] = useState(false);
 
@@ -66,9 +66,20 @@ function App() {
     setLoading(true);
     try {
       const res = await authAPI.forgotPassword(forgotPasswordForm.email);
-      alert(res.data.message);
-      setShowForgotPassword(false);
-      setForgotPasswordForm({ email: '' });
+      
+      if (res.data.devMode && res.data.resetToken) {
+        // In development mode, redirect to reset password page with token
+        const frontendUrl = process.env.REACT_APP_FRONTEND_URL || 'http://localhost:3000';
+        window.location.href = `${frontendUrl}/reset-password?token=${res.data.resetToken}`;
+      } else if (res.data.resetToken) {
+        // In production with email, also redirect with token for easier testing
+        const frontendUrl = process.env.REACT_APP_FRONTEND_URL || 'http://localhost:3000';
+        window.location.href = `${frontendUrl}/reset-password?token=${res.data.resetToken}`;
+      } else {
+        alert(res.data.message);
+        setShowForgotPassword(false);
+        setForgotPasswordForm({ email: '' });
+      }
     } catch (err) {
       console.error('Forgot password error:', err);
       alert(err.response?.data?.message || 'Failed to send reset email');
@@ -78,16 +89,48 @@ function App() {
 
   const handleResetPassword = async (e) => {
     e.preventDefault();
+    
+    // Validate password
+    if (!resetPasswordForm.newPassword || resetPasswordForm.newPassword.length < 6) {
+      alert('Password must be at least 6 characters long');
+      return;
+    }
+    
+    if (!(/[a-zA-Z]/.test(resetPasswordForm.newPassword) && /\d/.test(resetPasswordForm.newPassword))) {
+      alert('Password must contain both letters and numbers');
+      return;
+    }
+    
+    if (resetPasswordForm.newPassword !== resetPasswordForm.confirmPassword) {
+      alert('Passwords do not match');
+      return;
+    }
+    
+    if (!resetPasswordForm.token) {
+      alert('Invalid reset token. Please request a new password reset.');
+      return;
+    }
+    
     setLoading(true);
     try {
       const res = await authAPI.resetPassword(resetPasswordForm.token, resetPasswordForm.newPassword);
-      alert(res.data.message);
+      alert(res.data.message + ' Please login with your new password.');
       setShowResetPassword(false);
-      setResetPasswordForm({ token: '', newPassword: '' });
+      setResetPasswordForm({ token: '', newPassword: '', confirmPassword: '' });
+      // Clear URL params
+      window.history.replaceState({}, document.title, '/');
       setIsLogin(true);
     } catch (err) {
       console.error('Reset password error:', err);
-      alert(err.response?.data?.message || 'Failed to reset password');
+      const errorMessage = err.response?.data?.message || 'Failed to reset password';
+      alert(errorMessage);
+      
+      // If token is invalid/expired, redirect to forgot password
+      if (errorMessage.includes('Invalid') || errorMessage.includes('expired')) {
+        setShowResetPassword(false);
+        setResetPasswordForm({ token: '', newPassword: '', confirmPassword: '' });
+        window.history.replaceState({}, document.title, '/');
+      }
     }
     setLoading(false);
   };
@@ -126,6 +169,18 @@ function App() {
   const [sendingMessages, setSendingMessages] = useState(new Set()); // Track messages being sent
   const [currentApplicationId, setCurrentApplicationId] = useState(null); // Current application for messaging
   const [selectedMessageType, setSelectedMessageType] = useState('general'); // Message type for transformations
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [messageTemplates] = useState([
+    { id: 1, title: 'Interview Follow-up', content: 'Thank you for the interview opportunity. I am very interested in this position.' },
+    { id: 2, title: 'Application Status', content: 'I wanted to follow up on my application status for the position.' },
+    { id: 3, title: 'Thank You Note', content: 'Thank you for considering my application. I look forward to hearing from you.' }
+  ]);
+  const [quickReplies] = useState([
+    'Thank you!',
+    'I will get back to you soon.',
+    'Can we schedule a call?',
+    'I am interested in this opportunity.'
+  ]);
 
   // Recruiter states
   const [postedJobs, setPostedJobs] = useState([]);
@@ -844,6 +899,49 @@ function App() {
     }
   };
 
+  // Use message template
+  const useMessageTemplate = (template) => {
+    setMessageInput(template.content);
+    setShowTemplates(false);
+  };
+
+  // Retry a failed message
+  const retryMessage = async (messageId) => {
+    const currentStatus = messageStatus[messageId];
+    if (!currentStatus || currentStatus.status !== 'failed') return;
+    
+    setMessageStatus(prev => ({
+      ...prev,
+      [messageId]: { ...prev[messageId], status: 'sending' }
+    }));
+    
+    try {
+      const res = await messagesAPI.retryMessage(messageId);
+      setMessageStatus(prev => ({
+        ...prev,
+        [messageId]: { status: 'sent', error: null, retryCount: (currentStatus.retryCount || 0) + 1 }
+      }));
+      
+      setNotifications(prev => [...prev, {
+        id: Date.now(),
+        message: 'Message retry successful!',
+        type: 'success'
+      }]);
+      
+      pollMessageStatus(messageId);
+    } catch (err) {
+      console.error('Error retrying message:', err);
+      setMessageStatus(prev => ({
+        ...prev,
+        [messageId]: { 
+          status: 'failed', 
+          error: err.response?.data?.message || err.message, 
+          retryCount: (currentStatus.retryCount || 0) + 1 
+        }
+      }));
+    }
+  };
+
   const startConversation = (userId, jobId = null, applicationId = null) => {
     loadConversation(userId, applicationId);
   };
@@ -1383,17 +1481,18 @@ function ProfileCreationScreen({ profile, setProfile, userRole, setUserRole, han
             </div>
 
             <form onSubmit={handleResetPassword} className="space-y-6">
-              <div>
-                <label className="block text-lg font-semibold text-gray-800 dark:text-gray-200 mb-4">Reset Token</label>
-                <input
-                  type="text"
-                  value={resetPasswordForm.token}
-                  onChange={e => setResetPasswordForm({...resetPasswordForm, token: e.target.value})}
-                  className="w-full px-6 py-5 text-lg border-2 border-gray-200 dark:border-slate-700 dark:bg-slate-900 rounded-3xl focus:border-blue-500 focus:ring-4 focus:ring-blue-200/50 dark:text-white"
-                  placeholder="Enter reset token from email"
-                  required
-                />
-              </div>
+              {resetPasswordForm.token && (
+                <div className="bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded-2xl p-4 mb-4">
+                  <p className="text-green-700 dark:text-green-400 text-sm flex items-center gap-2">
+                    <CheckCircle className="w-5 h-5" />
+                    Reset token detected from URL
+                  </p>
+                </div>
+              )}
+              <input
+                type="hidden"
+                value={resetPasswordForm.token}
+              />
               <div>
                 <label className="block text-lg font-semibold text-gray-800 dark:text-gray-200 mb-4">New Password</label>
                 <input
@@ -1401,17 +1500,31 @@ function ProfileCreationScreen({ profile, setProfile, userRole, setUserRole, han
                   value={resetPasswordForm.newPassword}
                   onChange={e => setResetPasswordForm({...resetPasswordForm, newPassword: e.target.value})}
                   className="w-full px-6 py-5 text-lg border-2 border-gray-200 dark:border-slate-700 dark:bg-slate-900 rounded-3xl focus:border-blue-500 focus:ring-4 focus:ring-blue-200/50 dark:text-white"
-                  placeholder="••••••••"
+                  placeholder="Enter new password (min 6 chars with letters & numbers)"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-lg font-semibold text-gray-800 dark:text-gray-200 mb-4">Confirm Password</label>
+                <input
+                  type="password"
+                  value={resetPasswordForm.confirmPassword || ''}
+                  onChange={e => setResetPasswordForm({...resetPasswordForm, confirmPassword: e.target.value})}
+                  className="w-full px-6 py-5 text-lg border-2 border-gray-200 dark:border-slate-700 dark:bg-slate-900 rounded-3xl focus:border-blue-500 focus:ring-4 focus:ring-blue-200/50 dark:text-white"
+                  placeholder="Confirm new password"
                   required
                 />
               </div>
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || resetPasswordForm.newPassword !== resetPasswordForm.confirmPassword}
                 className="w-full bg-gradient-to-r from-blue-600 to-purple-700 hover:from-blue-700 hover:to-purple-800 disabled:opacity-50 text-white py-6 px-8 rounded-3xl font-black text-xl shadow-2xl hover:shadow-3xl transform hover:-translate-y-1 transition-all duration-300"
               >
                 {loading ? <Loader2 className="w-8 h-8 animate-spin mx-auto" /> : 'Reset Password'}
               </button>
+              {resetPasswordForm.newPassword && resetPasswordForm.confirmPassword && resetPasswordForm.newPassword !== resetPasswordForm.confirmPassword && (
+                <p className="text-red-500 text-center">Passwords do not match!</p>
+              )}
             </form>
           </div>
         </div>

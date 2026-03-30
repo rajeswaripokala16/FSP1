@@ -224,9 +224,15 @@ router.get('/verify-email', async (req, res) => {
 router.post('/forgot-password', async (req, res) => {
   try {
     const email = req.body.email?.toLowerCase().trim();
+    
+    if (!email) {
+      return res.status(400).json({ message: 'Email is required' });
+    }
+    
     const user = await User.findOne({ email });
     if (!user) {
-      return res.status(400).json({ message: 'User with this email does not exist' });
+      // For security, don't reveal if user exists
+      return res.json({ message: 'If an account exists with this email, a password reset link has been sent' });
     }
 
     const resetToken = crypto.randomBytes(32).toString('hex');
@@ -236,15 +242,40 @@ router.post('/forgot-password', async (req, res) => {
     user.resetTokenExpiry = resetTokenExpiry;
     await user.save();
 
+    // Check if email is configured
+    const isEmailConfigured = process.env.EMAIL_USER && 
+                              process.env.EMAIL_USER !== 'your-email@gmail.com' &&
+                              process.env.EMAIL_PASS && 
+                              process.env.EMAIL_PASS !== 'your-app-password';
+
     // Send reset email
-    try {
-      await sendPasswordResetEmail(email, resetToken);
-      res.json({ message: 'Password reset email sent' });
-    } catch (emailError) {
-      console.error('Email sending failed:', emailError);
-      res.status(500).json({ message: 'Failed to send reset email' });
+    if (isEmailConfigured) {
+      try {
+        await sendPasswordResetEmail(email, resetToken);
+        res.json({ 
+          message: 'Password reset email sent to your inbox',
+          resetToken: resetToken // Include for development/testing
+        });
+      } catch (emailError) {
+        console.error('Email sending failed:', emailError);
+        // Return token for testing in development
+        res.json({ 
+          message: 'Email service not configured. Use the token below for testing.',
+          resetToken: resetToken,
+          devMode: true
+        });
+      }
+    } else {
+      // Return token directly for testing/development without email
+      console.log('📧 Email not configured. Reset token:', resetToken);
+      res.json({ 
+        message: 'Email not configured. Use the reset token below to reset your password.',
+        resetToken: resetToken,
+        devMode: true
+      });
     }
   } catch (err) {
+    console.error('Forgot password error:', err);
     res.status(500).json({ message: err.message });
   }
 });
@@ -253,13 +284,22 @@ router.post('/forgot-password', async (req, res) => {
 router.post('/reset-password', async (req, res) => {
   try {
     const { token, newPassword } = req.body;
+    
+    if (!token) {
+      return res.status(400).json({ message: 'Reset token is required' });
+    }
+    
+    if (!newPassword || newPassword.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+    
     const user = await User.findOne({
       resetToken: token,
       resetTokenExpiry: { $gt: Date.now() }
     });
 
     if (!user) {
-      return res.status(400).json({ message: 'Invalid or expired reset token' });
+      return res.status(400).json({ message: 'Invalid or expired reset token. Please request a new password reset.' });
     }
 
     const salt = await bcrypt.genSalt(10);
@@ -270,8 +310,9 @@ router.post('/reset-password', async (req, res) => {
     user.resetTokenExpiry = undefined;
     await user.save();
 
-    res.json({ message: 'Password reset successfully' });
+    res.json({ message: 'Password reset successfully! You can now login with your new password.' });
   } catch (err) {
+    console.error('Reset password error:', err);
     res.status(500).json({ message: err.message });
   }
 });

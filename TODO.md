@@ -1,25 +1,29 @@
- # Enhanced Messaging Features Implementation
+# Job Portal Completion TODO
+Status: [IN PROGRESS] ✅ Plan approved | Phase 1.1 ✅ Stubs verified COMPLETE
 
-## Phase 2: Real-time Messaging & Connections
+## Phase 1: Audit & Fix Core [1/5 ✓]
+- [x] 1.1 Read/verify src/components/ResumeManager.js etc ✅ All populated!
+- [ ] 1.2 Integrate components into App.js
+- [ ] 1.3 Socket/utils already good → test integration
+- [ ] 1.4 Test backend/frontend servers
+- [ ] 1.5 Backend API test calls
 
-### ✅ Completed
-- [x] Add connection requests state management
-- [x] Add message templates for common scenarios
-- [x] Add conversation search functionality
-- [x] Add real-time message updates simulation
-- [x] Add quick reply options
-- [x] Enhance messaging UI components
-- [x] Add connection requests system with accept/decline
+## Phase 2: Complete Features [0/4]
+- [ ] 2.1 ResumeManager polish/backend upload verify
+- [ ] 2.2 Socket real-time integration
+- [ ] 2.3 Interviews
+- [ ] 2.4 Email templates
 
-### 🔄 In Progress
-- [ ] Testing enhanced messaging features
-- [ ] Ensure proper state management for connections and messages
+## Phase 3: Enhance UI/UX [0/3]
+- [ ] 3.1 Refactor App.js → use components
+- [ ] 3.2 Mobile/animations
+- [ ] 3.3 Visuals
 
-### 📋 Implementation Steps
-1. Add new state variables for enhanced messaging
-2. Create message templates component
-3. Add connection requests functionality
-4. Implement conversation search
-5. Add real-time simulation
-6. Enhance messaging UI
-7. Test all features
+## Phase 4: Test/Polish [0/4]
+- [ ] 4.1 E2E flows
+- [ ] 4.2 Docs
+- [ ] 4.3 Lint
+- [ ] 4.4 Complete!
+
+*Next: 1.2 Integrate components + test servers → Phase 1.4*
+
